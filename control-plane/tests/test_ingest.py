@@ -729,6 +729,18 @@ def test_job_pod_sizing_settings_reach_the_pod():
     sized = container(dataclasses.replace(base, job_cpu_request="2", job_threads=8))
     assert sized["resources"]["requests"]["cpu"] == "2"
     assert {e["name"]: e["value"] for e in sized["env"]}["JOB_THREADS"] == "8"
+    # teehr-core's worker processes use the CPUs requested (no limit hides the node's).
+    assert {e["name"]: e["value"] for e in sized["env"]}["TEEHR_CORE_WORKERS"] == "2"
+    assert "TEEHR_CORE_WORKERS" not in {e["name"] for e in container(base)["env"]}
+
+
+@pytest.mark.parametrize(
+    ("request_", "cpus"), [("7", 7), ("7.5", 7), ("7500m", 7), ("500m", 1)]
+)
+def test_whole_cpus(request_, cpus):
+    from src.kube import whole_cpus
+
+    assert whole_cpus(request_) == cpus
 
 
 def test_job_pods_go_where_the_settings_say(monkeypatch):
