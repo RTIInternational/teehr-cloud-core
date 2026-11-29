@@ -346,7 +346,12 @@ def warnings(spec: EvaluationSpec) -> list[str]:
     """What a spec does that it may not expect: runs that are always full."""
     out = []
     blockers = DuckDBBackend.state_blockers(spec)
-    if blockers:
+    if blockers and spec.aggregate[0].per_series():
+        out.append(
+            "every run is full (no incremental reruns; all the data is read and "
+            "computed, in shards of observed series): " + "; ".join(blockers)
+        )
+    elif blockers:
         out.append(
             "every run is full (no incremental reruns; all the data is read and "
             "computed in one pod, so very large evaluations may not fit): "

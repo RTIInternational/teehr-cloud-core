@@ -231,6 +231,7 @@ def test_a_plan_warns_what_a_spec_does_that_it_may_not_expect(client, datasets):
     assert warned.status_code == 200, warned.text
     [full] = warned.json()["warnings"]
     assert full.startswith("every run is full") and "spearman_correlation" in full
+    assert "in shards of observed series" in full  # its groups are per series
     # Saving shows them too, in its plan.
     saved = client.put("/v1/projects/flood/evaluations/w", json=body, headers=ALICE)
     assert saved.json()["plan"]["warnings"] == [full]

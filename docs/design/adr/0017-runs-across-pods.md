@@ -98,3 +98,9 @@ control plane creates, grants, the caller's identity) is unchanged.
   pick in the first step.
 - Incremental runs are unchanged: the plan covers the changed months' shards only.
 - The run lock (one run per version) stays with the control plane.
+- **2026-11-29:** a run that keeps no state (e.g. a `reduce`, or a metric that needs every pair)
+  goes in shards too when each first-stage group is within one observed series
+  (`Stage.per_series`): each shard writes its groups' first-stage rows as a work file, and pod 0
+  joins them in group order, runs the later stages and commits. Before, such a run read and
+  computed everything in one pod, which the NWM Diagnostics specs (billions of forecast rows)
+  can't fit. A run without state whose groups span series still runs in one pod.
