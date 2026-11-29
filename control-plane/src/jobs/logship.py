@@ -15,6 +15,9 @@ from datetime import UTC, datetime
 
 from src.jobs.grant import GrantClient
 
+#: The loggers a job's lines come from: its own, and teehr-core's (each engine step's
+#: rows and time).
+LOGGERS = ("src.jobs", "teehr_core")
 BATCH = 200
 EVERY_SECONDS = 2.0
 #: The grant route takes at most this many lines a call.
@@ -34,6 +37,7 @@ class GrantLogHandler(logging.Handler):
         self._send_lock = threading.Lock()
         self._stop = threading.Event()
         self._closed = False
+        self._loggers: list[logging.Logger] = []
         self._timer = threading.Thread(target=self._every, args=(every,), daemon=True)
         self._timer.start()
 
@@ -74,15 +78,20 @@ class GrantLogHandler(logging.Handler):
             self._closed = True
             self._stop.set()
             self.flush()
+            for logger in self._loggers:  # nothing more to send
+                logger.removeHandler(self)
         super().close()
 
 
 def ship_logs(client: GrantClient, pod: str | None) -> GrantLogHandler:
-    """Send what the job logs (``src.jobs``) through its grant; returns the handler
-    to close before the job reports its outcome."""
+    """Send what the job logs (:data:`LOGGERS`, at INFO) through its grant; returns
+    the handler to close before the job reports its outcome (closing detaches it)."""
     handler = GrantLogHandler(client, pod)
-    logger = logging.getLogger("src.jobs")
-    if logger.getEffectiveLevel() > logging.INFO:
-        logger.setLevel(logging.INFO)  # what a job's pod logs, whoever configured it
-    logger.addHandler(handler)
+    for name in LOGGERS:
+        logger = logging.getLogger(name)
+        # What a job's pod logs, whoever configured logging.
+        if logger.getEffectiveLevel() > logging.INFO:
+            logger.setLevel(logging.INFO)
+        logger.addHandler(handler)
+        handler._loggers.append(logger)
     return handler

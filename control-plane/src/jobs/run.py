@@ -1311,6 +1311,10 @@ class ShardWork:
             out |= self.outputs.add_pairs(index, attempt, pairs)
         out["pod"] = self.pod
         out["reads"] = count_delta(counted_before, self.wh.counts())
+        log.info(
+            "shard %d/%d (try %d) done: %.1fs, peak memory %.0f MB", index + 1,
+            self.total, attempt, time.monotonic() - started, peak_memory_mb(),
+        )  # fmt: skip
         return out
 
 

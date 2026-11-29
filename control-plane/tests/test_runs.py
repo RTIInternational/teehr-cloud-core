@@ -1424,9 +1424,11 @@ def test_a_runs_log_is_kept_and_read_in_order(client, lake, jobs, monkeypatch): 
     shipped = ship_logs(job, "run-x-0")
     try:
         result = run_evaluation(job, job.task())
+        logging.getLogger("teehr_core.engine").info("reduce: 9 -> 3 rows (0.1s)")
     finally:
-        shipped.close()
-        logging.getLogger("src.jobs").removeHandler(shipped)
+        shipped.close()  # and detached
+    assert shipped not in logging.getLogger("src.jobs").handlers
+    assert shipped not in logging.getLogger("teehr_core").handlers
     job.finish("succeeded", result=result)
 
     body = client.get(url, headers=ALICE).json()
@@ -1434,6 +1436,8 @@ def test_a_runs_log_is_kept_and_read_in_order(client, lake, jobs, monkeypatch): 
     assert body["ended"] is True
     assert any("observed series" in m and "shards" in m for m in messages), messages
     assert any(m.startswith("shard 1/1 (try 1)") for m in messages)
+    assert any(m.startswith("shard 1/1 (try 1) done: ") for m in messages)
+    assert "reduce: 9 -> 3 rows (0.1s)" in messages  # teehr-core's steps are kept too
     assert any(m.startswith("wrote results_e_v1") for m in messages)
     assert {line["pod"] for line in body["lines"]} == {"run-x-0"}
     ids = [line["id"] for line in body["lines"]]
