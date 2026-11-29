@@ -9,7 +9,10 @@
    (``evaluations.catalog_from``) and run the spec. A run that keeps state goes in
    shards (VeriRace's design): contiguous ranges of observed series keys, each read
    with its linked predicted series only and sized to the pod's memory; each
-   shard's state is kept and the parts merged per month.
+   shard's state is kept and the parts merged per month. A run that can't keep
+   state goes in shards too when each of its groups is within one observed series
+   (``Stage.per_series``): each shard computes its groups' rows, and the parts are
+   joined. Otherwise it reads and computes everything at once.
 3. Add lineage to the results (``run_id``, ``spec_version``, ``engine_version``),
    have the results table created (``results_<slug>_v<version>``, job grant) and
    write the rows as the caller, in the job, beside earlier runs' (only this run's
@@ -48,7 +51,12 @@ from teehr_core import __version__ as ENGINE_VERSION
 from teehr_core.durations import parse_duration
 from teehr_core.engine import ContractError, DuckDBBackend, PlanError, build_plan
 from teehr_core.engine.connect import arrow_table, memory_connection, register
-from teehr_core.engine.duckdb_backend import DmSettings, state_rollup_sql
+from teehr_core.engine.duckdb_backend import (
+    DmSettings,
+    bin_fields,
+    group_order,
+    state_rollup_sql,
+)
 from teehr_core.engine.shards import key_ranges, shard_rows
 from teehr_core.metrics.significance import default_lag
 from teehr_core.metrics.state import SKETCH_TYPE
@@ -511,6 +519,7 @@ class ShardOutputs:
         self.pair_files: list[str] = []
         self.pair_rows = 0
         self.state_names: list[str] = []
+        self.result_names: list[str] = []
 
     @staticmethod
     def _name(index: int, attempt: int) -> str:
@@ -541,7 +550,15 @@ class ShardOutputs:
 
     def add_state(self, index: int, attempt: int, part: pa.Table) -> str:
         """Put a shard's state part in the run's work files; its name."""
-        name = f"state/{self._name(index, attempt)}"
+        return self._put("state", index, attempt, part)
+
+    def add_results(self, index: int, attempt: int, part: pa.Table) -> str:
+        """Put a shard's first-stage rows (a run without state) in the run's work
+        files; its name."""
+        return self._put("results", index, attempt, part)
+
+    def _put(self, kind: str, index: int, attempt: int, part: pa.Table) -> str:
+        name = f"{kind}/{self._name(index, attempt)}"
         url = self._urls(put=[name])["put"][name]
         self.client.put(url, _parquet_bytes(part))
         return name
@@ -567,13 +584,20 @@ class ShardOutputs:
             self.pairs_dataset = with_pairs[0]["pairs_dataset"]
             self.pairs_columns = with_pairs[0]["pairs_columns"]
         self.state_names = [o["state"] for o in outs if o.get("state")]
+        self.result_names = [o["results"] for o in outs if o.get("results")]
 
     def state_parts(self) -> list[pa.Table]:
-        if not self.state_names:
+        return self._get(self.state_names)
+
+    def result_parts(self) -> list[pa.Table]:
+        return self._get(self.result_names)
+
+    def _get(self, names: list[str]) -> list[pa.Table]:
+        if not names:
             return []
-        urls = self._urls(get=self.state_names)["get"]
+        urls = self._urls(get=names)["get"]
         return [pq.read_table(pa.BufferReader(self.client.get(urls[n])))
-                for n in self.state_names]  # fmt: skip
+                for n in names]  # fmt: skip
 
     def _urls(self, put=(), get=()) -> dict:
         try:
@@ -625,17 +649,38 @@ class ShardOutputs:
                 log.warning("couldn't delete %d uncommitted pairs files",
                             len(self.pair_files))  # fmt: skip
             self.pair_files = []
-        if self.state_names:
+        if self.state_names or self.result_names:
             try:
                 self.client._grant("DELETE", "work")
             except Exception:  # noqa: BLE001
                 pass
-            self.state_names = []
+            self.state_names, self.result_names = [], []
 
 
 def keeps_state(spec: EvaluationSpec) -> bool:
     """Whether runs of ``spec`` keep state (and compute results from it)."""
     return not DuckDBBackend.state_blockers(spec)
+
+
+def runs_in_shards(spec: EvaluationSpec) -> bool:
+    """Whether runs of ``spec`` go in shards: when they keep state (its parts merge),
+    or when each first-stage group is within one observed series (each shard computes
+    its own groups' rows)."""
+    return keeps_state(spec) or spec.aggregate[0].per_series()
+
+
+def join_results(spec: EvaluationSpec, parts: list[pa.Table]) -> pa.Table | None:
+    """The shards' first-stage rows as one table, in the order one read of
+    everything gives (each shard's groups are its own)."""
+    parts = [t for t in parts if t is not None and t.num_rows]
+    if not parts:
+        return None
+    rows = pa.concat_tables(parts, promote_options="permissive")
+    group_by = spec.aggregate[0].group_by
+    if len(parts) == 1 or not group_by:
+        return rows
+    order = group_order(group_by, bin_fields(spec))
+    return _sql(rows, f"SELECT * FROM t ORDER BY {order}")
 
 
 def first_stage_from_state(
@@ -954,6 +999,7 @@ def _evaluate(
     manifest, spec = run["manifest"], run["spec"]
     parsed = load_spec(spec)
     stateful = keeps_state(parsed)
+    sharded = runs_in_shards(parsed)
     skill = parsed.aggregate[0].skill
     dm_test = skill is not None and skill.test is not None
     incremental = how["mode"] == "incremental"
@@ -1001,7 +1047,7 @@ def _evaluate(
         }
     inputs = Inputs(wh, manifest, parsed, spec, windows)
 
-    if not stateful:  # one read of everything, no shards
+    if not sharded:  # one read of everything
         rows, series = inputs.load(None)
         labels = location_labels(inputs.whole, manifest, parsed, rows, series)
         pairs = DuckDBBackend(dm=dm).pairs(
@@ -1015,7 +1061,8 @@ def _evaluate(
         out = {**store_results(client, tables, project, stages[-1], run), **out}
         return _finished(out, how, inputs, wh, dirty)
 
-    # Shards: ranges of observed series keys (each shard's state merges).
+    # Shards: ranges of observed series keys (their state parts merge; without state,
+    # their rows join).
     keys = inputs.shard_keys()
     shards: list[Sequence[str] | None] = [None]
     if keys:
@@ -1058,9 +1105,22 @@ def _evaluate(
     work = ShardWork(client, tables, task, plan, wh, outputs, inputs, preloaded)
     queue.work(work)
 
-    # Every shard done: merge their state, then commit.
+    # Every shard done: merge their state (or join their rows), then commit.
     outs = queue.outputs()
     outputs.adopt(outs)
+    others = [o.get("reads") for o in outs if o.get("pod") != work.pod]
+    if not stateful:
+        first = join_results(parsed, outputs.result_parts())
+        if first is None:
+            raise PlanError("the evaluation produced no pairs")
+        stages = DuckDBBackend(dm=dm).summarize(parsed, first)
+        pairs_out = outputs.commit_pairs(None)
+        out = store_results(client, tables, project, stages[-1], run)
+        if pairs_out is not None:
+            out["pairs"] = pairs_out
+        if keys:
+            out["shards"] = len(shards)
+        return _finished(out, how, inputs, wh, dirty, others)
     if not incremental:
         reaches = [o.get("reach") or 0 for o in outs]
         p_reach = max([p_reach, *(timedelta(seconds=r) for r in reaches)])
@@ -1100,7 +1160,6 @@ def _evaluate(
         out["persistence_reach"] = int(p_reach.total_seconds())
     if keys:
         out["shards"] = len(shards)
-    others = [o.get("reads") for o in outs if o.get("pod") != work.pod]
     return _finished(out, how, inputs, wh, dirty, others)
 
 
@@ -1125,7 +1184,8 @@ def _finished(
 class ShardWork:
     """Runs one shard of a run, in any of its pods, from the task and pod 0's plan
     (ADR-0017): reads the shard's series at the plan's snapshots, pairs them, and
-    writes its state part and pairs (``ShardOutputs``); returns what it wrote."""
+    writes its state part (or, for a run without state, its first-stage rows) and
+    pairs (``ShardOutputs``); returns what it wrote."""
 
     def __init__(
         self, client: GrantClient, tables: Tables, task: dict, plan: dict,
@@ -1143,7 +1203,9 @@ class ShardWork:
         self.inputs = inputs or Inputs(wh, self.manifest, self.parsed, spec,
                                        plan.get("windows"))  # fmt: skip
         dm = DmSettings(**plan["dm"]) if plan.get("dm") else None
-        self.backend = DuckDBBackend(dm=dm, finest_set_only=True)
+        self.stateful = keeps_state(self.parsed)
+        # State is kept for a rollup's finest set; rows are computed for every set.
+        self.backend = DuckDBBackend(dm=dm, finest_set_only=self.stateful)
         self.outputs = outputs
         self.preloaded = preloaded or {}  # shards' rows read in planning
         self.wh = wh
@@ -1173,7 +1235,10 @@ class ShardWork:
             time.monotonic() - started, peak_memory_mb(),
         )  # fmt: skip
         out: dict = {"reach": int(reach.total_seconds())}
-        if pairs.num_rows:
+        if pairs.num_rows and not self.stateful:
+            first = self.backend.aggregate(parsed, pairs, stages=1)[0]
+            out["results"] = self.outputs.add_results(index, attempt, first)
+        elif pairs.num_rows:
             part = self.backend.first_stage_state(
                 parsed, pairs, STATE_BUCKET, self.counted
             )

@@ -836,6 +836,76 @@ def test_a_run_in_shards_keeps_every_shards_pairs(
     assert not staging.objects  # the shards' state parts are gone
 
 
+@pytest.mark.parametrize("shape", ["every_pair", "reduce_rollup_bootstrap"])
+def test_a_run_without_state_goes_in_shards_when_its_groups_are_per_series(
+    client, lake, jobs, tables, staging, monkeypatch, shape
+):  # noqa: F811
+    """Each shard computes its own series' groups; joined, they're one read's rows."""
+    from src.jobs import run as runner
+
+    kube, _ = jobs
+    body = spec(fields=[LEAD], output={"pairs": "all"})
+    stage = body["aggregate"][0]
+    stage["metrics"] = ["count", "rmse", "spearman_correlation"]  # no state
+    if shape == "reduce_rollup_bootstrap":  # as the NWM Diagnostics specs
+        # Enough to resample: 4 forecasts of 24 hourly leads at each gage.
+        rng = np.random.default_rng(1)
+        hours = [T0 + timedelta(hours=h) for h in range(1, 100)]
+        lake.put("usgs_obs", pa.table({
+            "series_key": [k for k in OBS for _ in hours],
+            "value_time": pa.array(hours * len(OBS), TIMESTAMP),
+            "value": rng.uniform(1, 100, len(OBS) * len(hours)),
+        }))  # fmt: skip
+        runs = [(T0 + timedelta(hours=6 * i), T0 + timedelta(hours=6 * i + h))
+                for i in range(4) for h in range(1, 25)]  # fmt: skip
+        lake.put("nwm_sr", pa.table({
+            "series_key": [k for k in SIM for _ in runs],
+            "reference_time": pa.array([r for _ in SIM for r, _ in runs], TIMESTAMP),
+            "value_time": pa.array([v for _ in SIM for _, v in runs], TIMESTAMP),
+            "value": rng.uniform(1, 100, len(SIM) * len(runs)),
+        }))  # fmt: skip
+        body["fields"] = [{**LEAD, "width": "PT6H"}]
+        body["reduce"] = {"by": ["primary_series_key", "reference_time", "lead"],
+                          "stats": ["mean", "max"]}  # fmt: skip
+        stage["metrics"] = ["count", "rmse", "relative_bias"]
+        stage["group_by"] = ["primary_series_key", "secondary_dataset", "stat"]
+        stage["rollup"] = ["lead"]
+        stage["bootstrap"] = {"method": "stationary", "block": 2, "reps": 20, "seed": 7,
+                              "quantiles": [0.05, 0.95], "min_count": 2}  # fmt: skip
+    saved(client, body)
+
+    # One read of everything, as before shards (the baseline).
+    with monkeypatch.context() as m:
+        m.setattr(runner, "runs_in_shards", runner.keeps_state)
+        whole = run_once(client, kube)
+    assert "shards" not in whole and "state" not in whole
+    want = tables.written[("flood", "results_e_v1")][-1]
+
+    monkeypatch.setenv("RUN_ROWS_PER_SHARD", "1")  # a shard per series
+    sharded = run_once(client, kube, {"full": True})
+    assert sharded["shards"] == 2 and "state" not in sharded
+    got = tables.written[("flood", "results_e_v1")][-1]
+    got, want = got.drop_columns(["run_id"]), want.drop_columns(["run_id"])
+    assert got.column_names == want.column_names
+    _same(got.to_pylist(), want.to_pylist())  # in the same order too
+    if shape == "reduce_rollup_bootstrap":  # the intervals were computed (and agree)
+        assert want["root_mean_square_error_q05"].null_count == 0
+    assert sharded["pairs"]["rows"] == whole["pairs"]["rows"]
+    assert not tables.files and not staging.objects  # all committed, work files gone
+
+
+def test_a_run_without_state_across_series_reads_everything_at_once(
+    client, lake, jobs, monkeypatch
+):  # noqa: F811
+    kube, _ = jobs
+    body = spec(fields=[LEAD])
+    body["aggregate"][0]["group_by"] = ["secondary_dataset", "lead"]
+    body["aggregate"][0]["metrics"] = ["count", "spearman_correlation"]
+    saved(client, body)
+    monkeypatch.setenv("RUN_ROWS_PER_SHARD", "1")
+    assert "shards" not in run_once(client, kube)
+
+
 def test_grouping_sets_that_dont_nest_keep_state_for_every_set(
     client, lake, jobs, tables
 ):  # noqa: F811
