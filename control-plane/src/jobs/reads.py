@@ -30,6 +30,7 @@ from typing import Any
 import pyarrow as pa
 from pyiceberg import expressions as ice
 from pyiceberg.catalog import Catalog, load_catalog
+from pyiceberg.conversions import from_bytes
 from pyiceberg.table import Table
 from teehr_core.engine.connect import arrow_table, memory_connection
 from teehr_core.engine.memory import RUN_SHARE, default_memory_limit
@@ -240,6 +241,25 @@ class Warehouse:
         An upper bound: files are counted whole."""
         _, tasks = self._files(read)
         return sum(task.file.record_count for task in tasks or [])
+
+    def bounds(self, read: Read, column: str) -> tuple[Any, Any] | None:
+        """The smallest and largest ``column`` value in the files ``read`` can match,
+        from the catalog's file statistics (none are read; timestamps in microseconds).
+        Bounds: the rows ``read`` keeps lie within them. None when there are no files,
+        or one has no statistics for the column."""
+        table, tasks = self._files(read)
+        if not tasks:
+            return None
+        found = table.schema().find_field(column)
+        lows, highs = [], []
+        for task in tasks:
+            low = (task.file.lower_bounds or {}).get(found.field_id)
+            high = (task.file.upper_bounds or {}).get(found.field_id)
+            if low is None or high is None:
+                return None
+            lows.append(from_bytes(found.field_type, low))
+            highs.append(from_bytes(found.field_type, high))
+        return min(lows), max(highs)
 
     def count(self, read: Read) -> int:
         """The rows ``read`` keeps: counted in its files (only the columns the filter

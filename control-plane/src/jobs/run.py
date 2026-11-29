@@ -4,7 +4,8 @@
    straight from the warehouse as the caller, each pinned to one snapshot
    (``reads.Warehouse``: PyIceberg plans, DuckDB reads; #223). A timeseries input's
    spec ``filter`` goes with the read, so only the rows it keeps are read (the
-   engine applies it again).
+   engine applies it again). On a full run, the observed input is read only within
+   the predicted inputs' value_time span (``Inputs.predicted_span``).
 2. Build teehr-core's engine catalog from the manifest and the rows
    (``evaluations.catalog_from``) and run the spec. A run that keeps state goes in
    shards (VeriRace's design): contiguous ranges of observed series keys, each read
@@ -206,6 +207,8 @@ class Inputs:
         self._keys_known = False
         self._run_series: dict[str, pa.Table] = {}
         self._predicted_rows: int | None = None
+        self._span: str | None = None
+        self._span_known = False
 
     def _read(
         self, ref: str, where: str | None, keys: Sequence[str] | None
@@ -220,7 +223,51 @@ class Inputs:
         where = self.filters.get(ref)
         if self.windows is not None and d["kind"] == "timeseries":
             where = _both(where, self.windows.get(ref))
+        if ref == self.spec.inputs.primary.dataset:
+            where = _both(where, self.predicted_span())
         return where
+
+    def predicted_span(self) -> str | None:
+        """On a full run, a filter keeping the observed rows within the predicted
+        rows' value_time span (from the catalog's file statistics): pairs need both,
+        and fields come after pairing, so the observations outside it (e.g. a
+        century of USGS record against a season of forecasts) aren't read. None when
+        the run is incremental (its windows bound it), when an input is generated
+        from the observations (persistence looks back), or when the span isn't
+        known."""
+        if self._span_known:
+            return self._span
+        self._span_known = True
+        generated = any(
+            isinstance(s, GeneratedInput) for s in self.spec.inputs.secondary
+        )
+        if self.windows is not None or generated:
+            return None
+        lows, highs = [], []
+        for ref in sorted(self.predicted & set(self.manifest["datasets"])):
+            d = self.manifest["datasets"][ref]
+            if d["kind"] != "timeseries":
+                continue
+            read = Read(d["project"], d["name"], d["columns"], self.filters.get(ref))
+            bounds = self.wh.bounds(read, "value_time")
+            if bounds is None:
+                if self.wh.rows(read):
+                    return None  # rows without statistics: read every observation
+                continue  # nothing to pair
+            lows.append(bounds[0])
+            highs.append(bounds[1])
+        if not lows:
+            return None
+        low = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=min(lows))
+        high = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=max(highs))
+        high = high.replace(microsecond=0) + timedelta(seconds=1)
+        at = "%Y-%m-%dT%H:%M:%SZ"
+        self._span = (
+            f"value_time >= '{low.replace(microsecond=0).strftime(at)}' "
+            f"AND value_time < '{high.strftime(at)}'"
+        )
+        log.info("observations read within the predicted span: %s", self._span)
+        return self._span
 
     def whole(self, project: str, name: str, columns: list | None = None) -> pa.Table:
         """A table read whole (once per run)."""
@@ -267,6 +314,16 @@ class Inputs:
                                             self._where(ref), keys=linked))  # fmt: skip
             self._predicted_rows = total
         return self._predicted_rows
+
+    def observed_rows(self) -> int:
+        """Rows of the observed input the run reads (within its window, or the
+        predicted span), of its keys."""
+        ref = self.spec.inputs.primary.dataset
+        d = self.manifest["datasets"].get(ref)
+        if d is None or d["kind"] != "timeseries":
+            return 0
+        return self.wh.count(Read(d["project"], d["name"], d["columns"],
+                                  self._where(ref), keys=self.shard_keys()))  # fmt: skip
 
     def _shard_series(self, ref: str, keys: Sequence[str]) -> pa.Table:
         """``ref``'s series rows for ``keys``: the run's are read once (for every key
@@ -1066,11 +1123,16 @@ def _evaluate(
     keys = inputs.shard_keys()
     shards: list[Sequence[str] | None] = [None]
     if keys:
+        # Sized by both sides (a shard holds both): a long observed record against a
+        # short forecast one mustn't land in one shard.
         predicted_rows = inputs.predicted_rows()
-        shards = list(key_ranges(keys, predicted_rows / len(keys), rows_per_shard()))
+        observed_rows = inputs.observed_rows()
+        per_key = (predicted_rows + observed_rows) / len(keys)
+        shards = list(key_ranges(keys, per_key, rows_per_shard()))
         log.info(
-            "%d observed series, %d predicted rows: %d shards of up to %d rows",
-            len(keys), predicted_rows, len(shards), rows_per_shard(),
+            "%d observed series, %d predicted and %d observed rows: %d shards of up "
+            "to %d rows", len(keys), predicted_rows, observed_rows, len(shards),
+            rows_per_shard(),
         )  # fmt: skip
     if dirty == set():
         shards = []  # nothing changed: the stored state is the state

@@ -134,8 +134,26 @@ class FakeWarehouse:
 
     def rows(self, read):  # from the catalog: not a read
         n = self.read(read).num_rows
-        self.lake.reads.pop(), self.lake.shard_reads.pop()
+        self._unread(read)
         return n
+
+    def _unread(self, read):
+        """Take back what read() recorded (catalog lookups and counts aren't reads)."""
+        self.lake.reads.pop(), self.lake.shard_reads.pop()
+        key = (read.project, read.name)
+        self.read_counts[key] -= 1
+        if not self.read_counts[key]:
+            del self.read_counts[key]
+
+    def bounds(self, read, column):  # from the catalog's file statistics: not a read
+        rows = self.read(read)
+        self._unread(read)
+        if not rows.num_rows or column not in rows.column_names:
+            return None
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        micros = [(t - epoch) // timedelta(microseconds=1)
+                  for t in rows[column].to_pylist() if t is not None]  # fmt: skip
+        return min(micros), max(micros)
 
     def pin(self, project, name):
         self.snapshots.setdefault(f"{project}.{name}", self._current(project, name))
@@ -904,6 +922,36 @@ def test_a_run_without_state_across_series_reads_everything_at_once(
     saved(client, body)
     monkeypatch.setenv("RUN_ROWS_PER_SHARD", "1")
     assert "shards" not in run_once(client, kube)
+
+
+def test_observations_are_read_within_the_forecasts_span(client, lake, jobs, tables):  # noqa: F811
+    """A full run reads the observed record only where the forecasts are."""
+    kube, _ = jobs
+    saved(client)
+    want = run_once(client, kube)
+    results = _rows(tables.written[("flood", "results_e_v1")][-1])
+    old = lake.data[("flood", "usgs_obs")]
+    years_before = old.set_column(  # a long record before the forecasts
+        1, "value_time", pa.array([t - timedelta(days=3650) for t in
+                                   old["value_time"].to_pylist()], TIMESTAMP),
+    )  # fmt: skip
+    lake.put("usgs_obs", pa.concat_tables([years_before, old]))
+    lake.reads.clear()
+    again = run_once(client, kube, {"full": True})
+    obs_filter = next(f for _, n, f in lake.reads if n == "usgs_obs")
+    assert obs_filter == (
+        "value_time >= '2026-01-01T00:00:00Z' AND value_time < '2026-01-01T03:00:01Z'"
+    )
+    _same(_rows(tables.written[("flood", "results_e_v1")][-1]), results)
+    assert again["shards"] == want["shards"] == 1
+
+
+def test_shards_are_sized_by_observed_rows_too(client, lake, jobs, monkeypatch):  # noqa: F811
+    kube, _ = jobs
+    saved(client)
+    # 8 predicted and 8 observed rows over 2 series: 16 don't fit a 10-row shard.
+    monkeypatch.setenv("RUN_ROWS_PER_SHARD", "10")
+    assert run_once(client, kube)["shards"] == 2
 
 
 def test_grouping_sets_that_dont_nest_keep_state_for_every_set(
