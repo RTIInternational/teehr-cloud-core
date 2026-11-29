@@ -47,6 +47,14 @@ class Kube(Protocol):
         """Delete the Job and its pods; no error if it's gone."""
 
 
+def whole_cpus(request: str | None) -> int | None:
+    """Whole CPUs in a Kubernetes CPU quantity ("7", "7.5", "7500m"), at least 1."""
+    if not request:
+        return None
+    cpus = int(request[:-1]) / 1000 if request.endswith("m") else float(request)
+    return max(1, int(cpus))
+
+
 def job_manifest(
     settings: Settings, kind: str, job_id: str, grant: str
 ) -> dict[str, Any]:
@@ -81,6 +89,12 @@ def job_manifest(
                         for name, value in (
                             ("RUN_ROWS_PER_SHARD", settings.run_rows_per_shard),
                             ("JOB_THREADS", settings.job_threads),
+                            # teehr-core's worker processes (e.g. bootstrap): the CPUs
+                            # requested, which a pod without a CPU limit can't see.
+                            (
+                                "TEEHR_CORE_WORKERS",
+                                whole_cpus(settings.job_cpu_request),
+                            ),
                         )
                         if value
                     ),
