@@ -1334,6 +1334,15 @@ def test_results_keep_every_runs_rows_and_each_run_reads_its_own(
     assert listed.status_code == 200, listed.text
     keys = {r["primary_series_key"] for r in rows}
     assert listed.json()["values"] == [[ids[1], k] for k in sorted(keys)]
+    # A succeeded run's rows don't change: asked again, it isn't read again.
+    reads = len(lake.reads)
+    again = client.get(
+        f"/v1/projects/flood/runs/{ids[1]}/results/distinct",
+        params={"columns": "run_id,primary_series_key"},
+        headers=ALICE,
+    )
+    assert again.json() == listed.json()
+    assert len(lake.reads) == reads
     # Read as a dataset, the table shows every run's rows.
     every = client.get("/v1/projects/flood/datasets/results_e_v1/data", headers=ALICE)
     assert {r["run_id"] for r in every.json()["rows"]} == set(ids)

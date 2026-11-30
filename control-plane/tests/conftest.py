@@ -109,3 +109,13 @@ def keycloak(client) -> FakeKeycloak:
     admin = fake.admin()
     app.dependency_overrides[get_keycloak] = lambda: admin
     return fake
+
+
+@pytest.fixture(autouse=True)
+def _fresh_distinct_answers():
+    """Distinct answers are kept in-process; each test starts without any."""
+    from src.routes.datasets import _DISTINCT_KEPT
+
+    _DISTINCT_KEPT.clear()
+    yield
+    _DISTINCT_KEPT.clear()

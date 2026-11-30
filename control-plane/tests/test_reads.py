@@ -54,6 +54,7 @@ class Snapshots:
         self.fail_with: Exception | None = None
         fake.read = self.read
         fake.count = self.count
+        fake.current_snapshot = lambda token, ns, name: self.current
 
     def commit(self, table):
         snapshot = (self.current or 100) + 1
@@ -492,4 +493,21 @@ def test_distinct_is_for_readers(client, lake):
     add_member(client, "bob", "read")
     params = {"columns": "location_id"}
     assert client.get(DISTINCT, params=params, headers=BOB).status_code == 200
+    assert client.get(DISTINCT, params=params, headers=auth("carol")).status_code == 404
+
+
+def test_distinct_answers_are_kept_per_snapshot(client, lake):
+    lake.commit(distinct_rows())
+    params = {"columns": "location_id"}
+    first = client.get(DISTINCT, params=params, headers=ALICE).json()
+    assert lake.reads[-1]["snapshot"] == lake.current  # pinned to what it looked up
+    reads = len(lake.reads)
+    again = client.get(DISTINCT, params=params, headers=ALICE).json()
+    assert again == first and len(lake.reads) == reads  # kept: no scan
+    # A new snapshot is a new question.
+    lake.commit(distinct_rows().slice(0, 1))
+    newer = client.get(DISTINCT, params=params, headers=ALICE).json()
+    assert len(lake.reads) == reads + 1
+    assert newer["values"] == [["b"]] and newer["snapshot_id"] == lake.current
+    # Still authorized each time.
     assert client.get(DISTINCT, params=params, headers=auth("carol")).status_code == 404

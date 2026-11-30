@@ -147,6 +147,10 @@ class Tables(Protocol):
     ) -> int:
         """Rows matching ``row_filter`` in the snapshot, as the caller."""
 
+    def current_snapshot(self, token: Token, namespace: str, name: str) -> int | None:
+        """The table's current snapshot (None: no data yet), from its metadata, as
+        the caller."""
+
     def insert_missing(
         self, token: Token, namespace: str, name: str, data: pa.Table
     ) -> int:
@@ -440,6 +444,15 @@ class PolarisTables:
         def run() -> bool:
             table = self._catalog(token).load_table((namespace, name))
             return table.snapshot_by_id(snapshot_id) is not None
+
+        return self._guard(run)
+
+    def current_snapshot(self, token: Token, namespace: str, name: str) -> int | None:
+        def run() -> int | None:
+            current = (
+                self._catalog(token).load_table((namespace, name)).current_snapshot()
+            )
+            return None if current is None else current.snapshot_id
 
         return self._guard(run)
 

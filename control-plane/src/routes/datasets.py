@@ -17,6 +17,8 @@ anywhere.
 
 import contextlib
 import json
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1367,8 +1369,15 @@ def _distinct(
     *,
     columns: str,
     filter: str | None,
+    pin: str | None = None,
 ) -> DistinctOut:
-    """:func:`read_dataset_distinct`, for a dataset or a run's results."""
+    """:func:`read_dataset_distinct`, for a dataset or a run's results.
+
+    Answers are kept (a few hundred, least recently used first out), by the
+    snapshot read, or by ``pin`` for rows that never change (a succeeded run's):
+    a large table is scanned once per question, not per request. The caller is
+    authorized first either way.
+    """
     project, my_role = _authorize_dataset_op(
         session, name, identity, settings, Role.READ
     )
@@ -1391,13 +1400,22 @@ def _distinct(
     if residual:
         read_columns = tuple(dict.fromkeys([*selected, *compiled.residual_columns]))
     with _catalog_errors(project, my_role, record.name):
+        snapshot = (
+            None
+            if pin is not None
+            else tables.current_snapshot(identity.token, project.name, record.name)
+        )
+        version = pin if pin is not None else snapshot
+        key = (project.name, record.name, version, selected, filter)
+        if version is not None and (kept := _kept_distinct(key)) is not None:
+            return kept
         result = tables.read(
             identity.token,
             project.name,
             record.name,
             columns=read_columns,
             row_filter=compiled.pushdown if compiled else None,
-            snapshot_id=None,
+            snapshot_id=snapshot,
             limit=None,
         )
         rows = compiled.apply(result.rows) if residual else result.rows
@@ -1417,12 +1435,37 @@ def _distinct(
     )
     grouped = grouped.take(order)
     values = json_rows(grouped.select(list(selected)))
-    return DistinctOut(
+    out = DistinctOut(
         columns=list(selected),
         values=[[row[c] for c in selected] for row in values],
         counts=grouped["count_all"].to_pylist(),
         snapshot_id=result.snapshot_id,
     )
+    if version is not None:
+        _keep_distinct(key, out)
+    return out
+
+
+#: Distinct answers kept, by (project, dataset, snapshot or pin, columns, filter).
+_DISTINCT_KEPT: OrderedDict[tuple, DistinctOut] = OrderedDict()
+_DISTINCT_LOCK = threading.Lock()
+DISTINCT_KEPT_MAX = 256
+
+
+def _kept_distinct(key: tuple) -> DistinctOut | None:
+    with _DISTINCT_LOCK:
+        out = _DISTINCT_KEPT.get(key)
+        if out is not None:
+            _DISTINCT_KEPT.move_to_end(key)
+        return out
+
+
+def _keep_distinct(key: tuple, out: DistinctOut) -> None:
+    with _DISTINCT_LOCK:
+        _DISTINCT_KEPT[key] = out
+        _DISTINCT_KEPT.move_to_end(key)
+        while len(_DISTINCT_KEPT) > DISTINCT_KEPT_MAX:
+            _DISTINCT_KEPT.popitem(last=False)
 
 
 #: Adds a page's places: a ``geometry`` column (WKB) and attribute columns.

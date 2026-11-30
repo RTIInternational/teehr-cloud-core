@@ -332,7 +332,7 @@ def read_run_results_distinct(
     mine = f"run_id = '{run.id}'"
     return _distinct(
         name, dataset, session, identity, settings, tables, columns=columns,
-        filter=f"({filter}) AND {mine}" if filter else mine,
+        filter=f"({filter}) AND {mine}" if filter else mine, pin=f"run:{run.id}",
     )  # fmt: skip
 
 

@@ -83,6 +83,12 @@ class FakeTables:
         first = 9_000_000_000_000_000_001
         return first <= snapshot_id <= getattr(self, "snapshot", first - 1)
 
+    def current_snapshot(self, token, namespace, name):
+        self.calls.append(("current_snapshot", token, namespace, name))
+        if self.fail_with:
+            raise self.fail_with
+        return getattr(self, "snapshot", None)
+
     def existing_keys(self, token, namespace, name, column, values):
         self.calls.append(("existing_keys", token, namespace, name))
         if self.fail_with:
