@@ -549,6 +549,18 @@ class WriteOut(BaseModel):
         return None if value is None else str(value)
 
 
+class DistinctOut(BaseModel):
+    """The distinct combinations of some columns among the rows a filter keeps, each
+    with how many rows have it, in ascending order (nulls last)."""
+
+    columns: list[str] = Field(description="The columns, in the order asked")
+    values: list[list[Any]] = Field(
+        description="Each combination: one value per column, in `columns` order"
+    )
+    counts: list[int] = Field(description="Rows with each combination")
+    snapshot_id: int | None = Field(description="The snapshot read")
+
+
 class DataPageOut(BaseModel):
     """A page of rows (JSON). Arrow and Parquet pages carry ``next_cursor`` and
     ``total`` in the ``X-Next-Cursor`` and ``X-Total-Rows`` headers instead."""

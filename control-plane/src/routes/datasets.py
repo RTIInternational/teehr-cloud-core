@@ -15,8 +15,9 @@ registering and writing need write; deleting needs admin. Platform admins may ac
 anywhere.
 """
 
+import contextlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -113,6 +114,7 @@ from src.schemas import (
     DatasetRegistration,
     DatasetUpdate,
     DerivedCreate,
+    DistinctOut,
     LayerCreate,
     TimeseriesCreate,
     WriteOut,
@@ -1297,6 +1299,132 @@ def read_dataset(
     )  # fmt: skip
 
 
+@contextlib.contextmanager
+def _catalog_errors(
+    project: Project, my_role: Role | None, table: str
+) -> Iterator[None]:
+    """Turn a read's catalog errors into responses."""
+    try:
+        yield
+    except TableForbidden as exc:
+        raise _forbidden(project, my_role, Role.READ) from exc
+    except TableMissing as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Dataset '{table}' has no table in the catalog",
+        ) from exc
+    except SnapshotGone as exc:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This read's snapshot has expired; start the read again",
+        ) from exc
+    except DataMismatch as exc:  # the filter's rest, evaluated on the rows
+        raise _unprocessable(str(exc)) from exc
+    except TableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The catalog could not read the table",
+        ) from exc
+
+
+@router.get(
+    "/{dataset}/distinct",
+    operation_id="read_dataset_distinct",
+    response_model=DistinctOut,
+    responses=_errors(400, 401, 403, 404, 409, 502, 503),
+)
+def read_dataset_distinct(
+    name: ProjectName,
+    dataset: DatasetName,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    tables: TablesDep,
+    columns: Annotated[
+        str, Query(description="Comma-separated columns whose combinations to list")
+    ],
+    filter: Annotated[
+        str | None,
+        Query(max_length=2000, description="Rows to consider, as when reading"),
+    ] = None,
+) -> DistinctOut:
+    """The distinct combinations of ``columns`` among the rows the filter keeps, with
+    their row counts: e.g. the values for a dashboard's filter options. At most the
+    JSON page size of them; narrow the filter or the columns for more."""
+    return _distinct(
+        name, dataset, session, identity, settings, tables, columns=columns,
+        filter=filter,
+    )  # fmt: skip
+
+
+def _distinct(
+    name: str,
+    dataset: str,
+    session: Session,
+    identity: Identity,
+    settings: Settings,
+    tables: Tables | None,
+    *,
+    columns: str,
+    filter: str | None,
+) -> DistinctOut:
+    """:func:`read_dataset_distinct`, for a dataset or a run's results."""
+    project, my_role = _authorize_dataset_op(
+        session, name, identity, settings, Role.READ
+    )
+    tables = _require_tables(tables)
+    record = _dataset(session, project, dataset)
+    declared = record.columns or []
+    selected = _columns(columns, declared)
+    if not selected:
+        raise _unprocessable("columns: name at least one")
+    types = {c["name"]: c.get("type") for c in declared}
+    unlisted = [c for c in selected if c == "geometry" or types.get(c) == "binary"]
+    if unlisted:
+        raise _unprocessable(f"can't list distinct values of {', '.join(unlisted)}")
+    try:
+        compiled = compile_filter(filter, declared) if filter else None
+    except DataMismatch as exc:
+        raise _unprocessable(str(exc)) from exc
+    residual = compiled is not None and compiled.residual is not None
+    read_columns = selected
+    if residual:
+        read_columns = tuple(dict.fromkeys([*selected, *compiled.residual_columns]))
+    with _catalog_errors(project, my_role, record.name):
+        result = tables.read(
+            identity.token,
+            project.name,
+            record.name,
+            columns=read_columns,
+            row_filter=compiled.pushdown if compiled else None,
+            snapshot_id=None,
+            limit=None,
+        )
+        rows = compiled.apply(result.rows) if residual else result.rows
+    grouped = (
+        rows.select(list(selected))
+        .group_by(list(selected))
+        .aggregate([([], "count_all")])
+    )
+    cap = settings.max_page_rows_json
+    if grouped.num_rows > cap:
+        raise _unprocessable(
+            f"more than {cap} distinct combinations; narrow the filter or the columns"
+        )
+    order = pc.sort_indices(
+        grouped,
+        sort_keys=[(c, "ascending", "at_end") for c in selected],
+    )
+    grouped = grouped.take(order)
+    values = json_rows(grouped.select(list(selected)))
+    return DistinctOut(
+        columns=list(selected),
+        values=[[row[c] for c in selected] for row in values],
+        counts=grouped["count_all"].to_pylist(),
+        snapshot_id=result.snapshot_id,
+    )
+
+
 #: Adds a page's places: a ``geometry`` column (WKB) and attribute columns.
 Placer = Callable[[pa.Table], pa.Table]
 #: A run's results: their unit (the evaluation unit; None when it can't be told),
@@ -1447,7 +1575,7 @@ def _read_dataset(
         except BadCursor as exc:
             raise _bad_request(str(exc)) from exc
 
-    try:
+    with _catalog_errors(project, my_role, record.name):
         result = tables.read(
             identity.token,
             project.name,
@@ -1474,25 +1602,6 @@ def _read_dataset(
                 expression,
                 result.snapshot_id,
             )
-    except TableForbidden as exc:
-        raise _forbidden(project, my_role, Role.READ) from exc
-    except TableMissing as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Dataset '{record.name}' has no table in the catalog",
-        ) from exc
-    except SnapshotGone as exc:
-        raise HTTPException(
-            status_code=status.HTTP_410_GONE,
-            detail="This read's snapshot has expired; start the read again",
-        ) from exc
-    except DataMismatch as exc:  # the filter's rest, evaluated on the rows
-        raise _unprocessable(str(exc)) from exc
-    except TableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="The catalog could not read the table",
-        ) from exc
 
     rows = _converted(matched.slice(offset, page), factors)
     if place is not None:
