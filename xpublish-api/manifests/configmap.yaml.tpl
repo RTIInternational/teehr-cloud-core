@@ -6,6 +6,8 @@ metadata:
     app: xpublish-api
     component: backend
 data:
+  # Read at pod start: the pods' teehr.io/config annotation carries the vars used here,
+  # so changing one rolls them. Using a new var here? Add it there too.
   ICECHUNK_BUCKET: "${var.icechunk.bucket}"
   ICECHUNK_PREFIX: "${var.icechunk.prefix}"
   ICECHUNK_BRANCH: "main"

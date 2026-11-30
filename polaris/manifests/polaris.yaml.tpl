@@ -24,12 +24,9 @@ spec:
       labels:
         app: polaris
       annotations:
-        # Polaris reads polaris-config only at startup, and a ConfigMap change
-        # alone doesn't restart the pod. Carrying the setting here changes the pod
-        # spec when it changes, so the next deploy rolls Polaris onto it.
-        teehr.io/skip-credential-subscoping: "${var.polaris.skipCredentialSubscopingIndirection}"
-        teehr.io/drop-with-purge: "${environment.name == 'local'}"
-        teehr.io/service-admin-mapping: "${(environment.name == 'local' || (var.controlPlane.enabled || false))}"
+        # The vars its ConfigMap uses: the ConfigMap is read at start, so a change to one
+        # changes the pod spec and the next deploy rolls the pods onto it.
+        teehr.io/config: '${var.polaris.oidcIssuerUri}|${var.polaris.skipCredentialSubscopingIndirection}|${environment.name == "local" || (var.controlPlane.enabled || false)}'
     spec:
       serviceAccountName: polaris
       initContainers:

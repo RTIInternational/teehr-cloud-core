@@ -15,6 +15,10 @@ spec:
       labels:
         app: teehr-api
         component: backend
+      annotations:
+        # The vars its ConfigMap uses: the ConfigMap is read at start, so a change to one
+        # changes the pod spec and the next deploy rolls the pods onto it.
+        teehr.io/config: '${var.hostname}|${var.allowedOrigins}'
     spec:
       # nodeSelector:
       #   teehr-hub/nodegroup-name: core-a

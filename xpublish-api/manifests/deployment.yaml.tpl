@@ -16,8 +16,9 @@ spec:
         app: xpublish-api
         component: backend
       annotations:
-        # TEEHR_ACCESS_RULES is read at pod start; carrying it here rolls the pods when the rules change
-        teehr.io/access-rules: '${(var.xpublish.accessRules || "") == "" ? "{}" : jsonEncode(var.xpublish.accessRules)}'
+        # The vars its ConfigMap uses: the ConfigMap is read at start, so a change to one
+        # changes the pod spec and the next deploy rolls the pods onto it.
+        teehr.io/config: '${var.hostname}|${var.allowedOrigins}|${jsonEncode(var.icechunk)}|${jsonEncode(var.pmtiles)}|${var.polaris.catalogS3Endpoint}|${environment.name == "local" ? "" : var.aws.region}|${(var.xpublish.accessRules || "") == "" ? "{}" : jsonEncode(var.xpublish.accessRules)}'
     spec:
       serviceAccountName: xpublish-api
       containers:
