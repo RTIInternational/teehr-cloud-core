@@ -44,6 +44,7 @@ class Lake:
         self.client, self.fake, self.data, self.reads = client, fake, {}, []
         self.shard_reads = []
         fake.read, fake.count = self.read, lambda *a, **k: 0
+        fake.distinct = self.distinct
         # Every commit to a table, as Iceberg keeps them: (snapshot, mode, rows).
         self.commits: dict[tuple[str, str], list[tuple[int, str, pa.Table]]] = {}
         write = fake.write
@@ -87,6 +88,16 @@ class Lake:
         if columns:
             table = table.select(list(columns))
         return ReadResult(table.slice(0, limit), 7_000 + len(name))
+
+    def distinct(self, token, ns, name, *, columns, where, compiled, snapshot_id):
+        from tests.test_reads import fake_distinct
+
+        self.reads.append((ns, name, where))
+        if (ns, name) in self.data:
+            table = self.data[(ns, name)]
+        else:
+            table = self.fake.written[(ns, name)][-1]
+        return ReadResult(fake_distinct(table, columns, where), 7_000 + len(name))
 
 
 class FakeWarehouse:

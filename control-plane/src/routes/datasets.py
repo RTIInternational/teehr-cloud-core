@@ -1395,10 +1395,6 @@ def _distinct(
         compiled = compile_filter(filter, declared) if filter else None
     except DataMismatch as exc:
         raise _unprocessable(str(exc)) from exc
-    residual = compiled is not None and compiled.residual is not None
-    read_columns = selected
-    if residual:
-        read_columns = tuple(dict.fromkeys([*selected, *compiled.residual_columns]))
     with _catalog_errors(project, my_role, record.name):
         snapshot = (
             None
@@ -1409,21 +1405,16 @@ def _distinct(
         key = (project.name, record.name, version, selected, filter)
         if version is not None and (kept := _kept_distinct(key)) is not None:
             return kept
-        result = tables.read(
+        result = tables.distinct(
             identity.token,
             project.name,
             record.name,
-            columns=read_columns,
-            row_filter=compiled.pushdown if compiled else None,
+            columns=selected,
+            where=filter,
+            compiled=compiled,
             snapshot_id=snapshot,
-            limit=None,
         )
-        rows = compiled.apply(result.rows) if residual else result.rows
-    grouped = (
-        rows.select(list(selected))
-        .group_by(list(selected))
-        .aggregate([([], "count_all")])
-    )
+    grouped = result.rows
     cap = settings.max_page_rows_json
     if grouped.num_rows > cap:
         raise _unprocessable(
