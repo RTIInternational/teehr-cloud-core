@@ -22,15 +22,17 @@ from teehr_core.model.units import Conversion
 from teehr_core.spec import load_spec
 
 from src import job_logs
+from src.auth import Identity
+from src.config import Settings
 from src.errors import problem
 from src.evaluations import SpecProblems, plan
 from src.formats import ARROW_STREAM, PARQUET
 from src.jobs import ACTIVE as ACTIVE_JOBS
 from src.jobs import cancel, reconcile
 from src.kube import Kube, KubeError, get_kube
-from src.models import EvaluationVersion, Job, Role, Run
+from src.models import EvaluationVersion, Job, Project, Role, Run
 from src.places import placer
-from src.routes.datasets import TablesDep, _read_dataset, _require_tables
+from src.routes.datasets import TablesDep, _distinct, _read_dataset, _require_tables
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
@@ -39,7 +41,7 @@ from src.routes.projects import (
     _authorize,
     _errors,
 )
-from src.schemas import LogsOut
+from src.schemas import DistinctOut, LogsOut
 
 router = APIRouter(prefix="/v1/projects/{name}/runs", tags=["runs"])
 
@@ -261,17 +263,7 @@ def read_run_results(
     row gets its place: GeoJSON geometry in JSON rows, a feature collection for
     ``Accept: application/geo+json``, GeoParquet / GeoArrow for Parquet and Arrow.
     Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = session.get(Run, run_id)
-    if run is None or run.project_id != project.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Run not found")
-    sync(session, kube, run)
-    dataset = (run.task or {}).get("results_dataset")
-    if run.status != "succeeded" or not dataset:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail=f"The run is {run.status}; its results come once it succeeds",
-        )
+    project, run, dataset = _succeeded(session, identity, settings, kube, name, run_id)
     mine = f"run_id = '{run.id}'"
     place = None
     version = session.get(EvaluationVersion, run.evaluation_version_id)
@@ -285,6 +277,62 @@ def read_run_results(
         columns=columns, filter=f"({filter}) AND {mine}" if filter else mine,
         limit=limit, cursor=cursor, count=count, bbox=None, place=place,
         unit=unit, results=units,
+    )  # fmt: skip
+
+
+def _succeeded(
+    session: Session,
+    identity: Identity,
+    settings: Settings,
+    kube: Kube | None,
+    name: str,
+    run_id: uuid.UUID,
+) -> tuple[Project, Run, str]:
+    """A succeeded run the caller may read, and its results dataset (409 before)."""
+    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    run = session.get(Run, run_id)
+    if run is None or run.project_id != project.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Run not found")
+    sync(session, kube, run)
+    dataset = (run.task or {}).get("results_dataset")
+    if run.status != "succeeded" or not dataset:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail=f"The run is {run.status}; its results come once it succeeds",
+        )
+    return project, run, dataset
+
+
+@router.get(
+    "/{run_id}/results/distinct",
+    operation_id="read_run_results_distinct",
+    response_model=DistinctOut,
+    responses=_errors(400, 401, 403, 404, 409, 502, 503),
+)
+def read_run_results_distinct(
+    name: ProjectName,
+    run_id: uuid.UUID,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    tables: TablesDep,
+    kube: Annotated[Kube | None, Depends(get_kube)],
+    columns: Annotated[
+        str, Query(description="Comma-separated columns whose combinations to list")
+    ],
+    filter: Annotated[
+        str | None,
+        Query(max_length=2000, description="Rows to consider, as when reading"),
+    ] = None,
+) -> DistinctOut:
+    """The distinct combinations of ``columns`` among the run's results (that the
+    filter keeps), with their row counts, as for a dataset: e.g. a dashboard's filter
+    options. Needs the read role."""
+    project, run, dataset = _succeeded(session, identity, settings, kube, name, run_id)
+    mine = f"run_id = '{run.id}'"
+    return _distinct(
+        name, dataset, session, identity, settings, tables, columns=columns,
+        filter=f"({filter}) AND {mine}" if filter else mine, pin=f"run:{run.id}",
     )  # fmt: skip
 
 

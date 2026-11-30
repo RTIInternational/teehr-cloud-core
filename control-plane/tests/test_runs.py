@@ -1325,6 +1325,24 @@ def test_results_keep_every_runs_rows_and_each_run_reads_its_own(
         headers=ALICE,
     ).json()["rows"]
     assert one == [{"primary_series_key": key, "run_id": ids[1]}]
+    # Distinct values: within the run too.
+    listed = client.get(
+        f"/v1/projects/flood/runs/{ids[1]}/results/distinct",
+        params={"columns": "run_id,primary_series_key"},
+        headers=ALICE,
+    )
+    assert listed.status_code == 200, listed.text
+    keys = {r["primary_series_key"] for r in rows}
+    assert listed.json()["values"] == [[ids[1], k] for k in sorted(keys)]
+    # A succeeded run's rows don't change: asked again, it isn't read again.
+    reads = len(lake.reads)
+    again = client.get(
+        f"/v1/projects/flood/runs/{ids[1]}/results/distinct",
+        params={"columns": "run_id,primary_series_key"},
+        headers=ALICE,
+    )
+    assert again.json() == listed.json()
+    assert len(lake.reads) == reads
     # Read as a dataset, the table shows every run's rows.
     every = client.get("/v1/projects/flood/datasets/results_e_v1/data", headers=ALICE)
     assert {r["run_id"] for r in every.json()["rows"]} == set(ids)
@@ -1337,6 +1355,12 @@ def test_a_runs_results_come_once_it_succeeds(client, lake, jobs):  # noqa: F811
     run = client.post(f"{EVALUATIONS}/e/runs", headers=ALICE_NOW).json()
     resp = client.get(f"/v1/projects/flood/runs/{run['id']}/results", headers=ALICE)
     assert resp.status_code == 409 and "queued" in resp.json()["detail"]
+    listed = client.get(
+        f"/v1/projects/flood/runs/{run['id']}/results/distinct",
+        params={"columns": "primary_series_key"},
+        headers=ALICE,
+    )
+    assert listed.status_code == 409
     missing = client.get(
         f"/v1/projects/flood/runs/{uuid.uuid4()}/results", headers=ALICE
     )

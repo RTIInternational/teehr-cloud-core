@@ -9,14 +9,18 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.openapi.utils import get_openapi
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from src import errors
 from src.config import Settings, get_settings
 from src.db import get_engine
+from src.formats import ARROW_STREAM, PARQUET
 from src.provisioning import (
     get_keycloak,
     get_polaris,
@@ -101,6 +105,47 @@ app.include_router(evaluations.router)
 app.include_router(tokens.router)
 app.include_router(me.router)
 errors.install(app)
+
+
+class TextGZip:
+    """Gzip responses, except Arrow and Parquet reads: Parquet is compressed already,
+    and big binary pages would cost CPU for little."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=1000, compresslevel=5)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            accept = dict(scope["headers"]).get(b"accept", b"").decode("latin-1")
+            if ARROW_STREAM not in accept and PARQUET not in accept:
+                await self.gzip(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+def add_browser_access(app: FastAPI, settings: Settings) -> None:
+    """CORS for the deployment's own pages (e.g. its dashboards), and gzip.
+
+    Paging and units travel in headers, so pages may read them. Envoy compresses
+    only its default content types, not GeoJSON, so the app compresses itself.
+    """
+    app.add_middleware(TextGZip)
+    origins = list(settings.cors_origins)
+    if not origins:
+        return
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials="*" not in origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=["X-Next-Cursor", "X-Total-Rows", "X-Snapshot-Id", "X-Unit"],
+        max_age=600,
+    )
+
+
+add_browser_access(app, get_settings())
 
 
 def add_keycloak_login(schema: dict[str, Any], settings: Settings) -> dict[str, Any]:

@@ -11,6 +11,8 @@ data:
   # Same identity settings as teehr-api (api/manifests/configmap.yaml.tpl).
   KEYCLOAK_ISSUER_URL: "https://auth.${var.hostname}/realms/teehr"
   KEYCLOAK_JWKS_URL: "http://keycloak-service:8080/realms/teehr/protocol/openid-connect/certs"
+  # Pages that may call the API from a browser (the dashboards), as teehr-api.
+  CORS_ORIGINS: "${var.allowedOrigins}"
   # teehr-control-plane-jobs: tokens a job acts as its caller with (token
   # exchange, ADR-0014) are issued to the exchange client.
   KEYCLOAK_ALLOWED_AUDIENCES: "teehr-api,teehr-frontend,teehr-frontend-local-dev,jupyterhub,teehr-control-plane-docs,teehr-control-plane-jobs"

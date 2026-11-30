@@ -54,6 +54,7 @@ class Snapshots:
         self.fail_with: Exception | None = None
         fake.read = self.read
         fake.count = self.count
+        fake.current_snapshot = lambda token, ns, name: self.current
 
     def commit(self, table):
         snapshot = (self.current or 100) + 1
@@ -406,3 +407,107 @@ def test_shard_files_are_committed_once_replacing_what_the_filter_keeps(tmp_path
     stray = tables.write_file("token", "p", "pairs", rows("feb", 9), "run-y/s.parquet")
     tables.delete_files("token", "p", "pairs", [stray])
     assert not os.path.exists(stray.removeprefix("file://"))
+
+
+DISTINCT = "/v1/projects/flood/datasets/obs/distinct"
+
+
+def distinct_rows():
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    ids = ["b", "a", "b", "a", "b"]
+    values = [1.0, None, 1.0, 2.0, None]
+    return pa.table(
+        {
+            "location_id": ids,
+            "value_time": pa.array(
+                [base + timedelta(hours=h) for h in (0, 0, 1, 24, 24)],
+                pa.timestamp("us", tz="UTC"),
+            ),
+            "value": pa.array(values, pa.float64()),
+            "blob": [b"\x00"] * 5,
+        }
+    )
+
+
+def test_distinct_lists_each_combination_with_its_rows(client, lake):
+    lake.commit(distinct_rows())
+    one = client.get(DISTINCT, params={"columns": "location_id"}, headers=ALICE)
+    assert one.status_code == 200, one.text
+    body = one.json()
+    assert body["columns"] == ["location_id"]
+    assert body["values"] == [["a"], ["b"]]
+    assert body["counts"] == [2, 3]
+    assert body["snapshot_id"] == lake.current
+    # Several columns: their combinations, in order, nulls last.
+    two = client.get(
+        DISTINCT, params={"columns": "location_id,value"}, headers=ALICE
+    ).json()
+    assert two["values"] == [["a", 2.0], ["a", None], ["b", 1.0], ["b", None]]
+    assert two["counts"] == [1, 1, 2, 1]
+    # Only the columns asked for (and what the filter needs) are read.
+    assert lake.reads[-1]["columns"] == ("location_id", "value")
+
+
+def test_distinct_counts_only_the_rows_the_filter_keeps(client, lake):
+    lake.commit(distinct_rows())
+    resp = client.get(
+        DISTINCT,
+        params={"columns": "location_id", "filter": "hour(value_time) = 1"},
+        headers=ALICE,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["values"] == [["b"]]
+    assert resp.json()["counts"] == [1]
+    assert lake.reads[-1]["columns"] == ("location_id", "value_time")
+
+
+@pytest.mark.parametrize(
+    ("params", "why"),
+    [
+        ({"columns": "blob"}, "can't list distinct values of blob"),
+        ({"columns": "nope"}, "unknown columns: nope"),
+        ({"columns": ","}, "name at least one"),
+        ({"columns": "location_id", "filter": "log(value) > 1"}, "use ln, log10"),
+    ],
+)
+def test_distinct_refuses_what_it_cant_list(client, lake, params, why):
+    lake.commit(distinct_rows())
+    resp = client.get(DISTINCT, params=params, headers=ALICE)
+    assert resp.status_code == 422
+    assert why in resp.text
+
+
+def test_distinct_has_a_cap(client, lake):
+    small = dataclasses.replace(
+        app.dependency_overrides[get_settings](), max_page_rows_json=1
+    )
+    app.dependency_overrides[get_settings] = lambda: small
+    lake.commit(distinct_rows())
+    resp = client.get(DISTINCT, params={"columns": "location_id"}, headers=ALICE)
+    assert resp.status_code == 422
+    assert "more than 1 distinct" in resp.text
+
+
+def test_distinct_is_for_readers(client, lake):
+    lake.commit(distinct_rows())
+    add_member(client, "bob", "read")
+    params = {"columns": "location_id"}
+    assert client.get(DISTINCT, params=params, headers=BOB).status_code == 200
+    assert client.get(DISTINCT, params=params, headers=auth("carol")).status_code == 404
+
+
+def test_distinct_answers_are_kept_per_snapshot(client, lake):
+    lake.commit(distinct_rows())
+    params = {"columns": "location_id"}
+    first = client.get(DISTINCT, params=params, headers=ALICE).json()
+    assert lake.reads[-1]["snapshot"] == lake.current  # pinned to what it looked up
+    reads = len(lake.reads)
+    again = client.get(DISTINCT, params=params, headers=ALICE).json()
+    assert again == first and len(lake.reads) == reads  # kept: no scan
+    # A new snapshot is a new question.
+    lake.commit(distinct_rows().slice(0, 1))
+    newer = client.get(DISTINCT, params=params, headers=ALICE).json()
+    assert len(lake.reads) == reads + 1
+    assert newer["values"] == [["b"]] and newer["snapshot_id"] == lake.current
+    # Still authorized each time.
+    assert client.get(DISTINCT, params=params, headers=auth("carol")).status_code == 404
