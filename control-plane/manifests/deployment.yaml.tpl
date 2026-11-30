@@ -17,6 +17,10 @@ spec:
       labels:
         app: teehr-control-plane
         component: control-plane
+      annotations:
+        # The vars its ConfigMap uses: the ConfigMap is read at start, so a change to one
+        # changes the pod spec and the next deploy rolls the pods onto it.
+        teehr.io/config: '${var.hostname}|${var.allowedOrigins}|${jsonEncode(var.polaris)}|${(var.controlPlane || "") == "" ? "{}" : jsonEncode(var.controlPlane)}'
     spec:
       # Starts upload/evaluation Jobs (rbac.yaml, ADR-0014).
       serviceAccountName: teehr-control-plane

@@ -4,6 +4,8 @@ metadata:
   name: prefect-oauth2-proxy-pages
   namespace: ${environment.namespace}
 data:
+  # Read at pod start: the pods' teehr.io/config annotation carries the vars used here,
+  # so changing one rolls them. Using a new var here? Add it there too.
   error.html: |
     <!DOCTYPE html>
     <html>
@@ -138,6 +140,10 @@ spec:
     metadata:
       labels:
         app: prefect-oauth2-proxy
+      annotations:
+        # The vars its ConfigMap uses: the ConfigMap is read at start, so a change to one
+        # changes the pod spec and the next deploy rolls the pods onto it.
+        teehr.io/config: '${var.hostname}'
     spec:
       containers:
       - name: oauth2-proxy

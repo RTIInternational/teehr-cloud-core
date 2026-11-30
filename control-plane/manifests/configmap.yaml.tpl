@@ -6,6 +6,8 @@ metadata:
     app: teehr-control-plane
     component: control-plane
 data:
+  # Read at pod start: the pods' teehr.io/config annotation carries the vars used here,
+  # so changing one rolls them. Using a new var here? Add it there too.
   # Same identity settings as teehr-api (api/manifests/configmap.yaml.tpl).
   KEYCLOAK_ISSUER_URL: "https://auth.${var.hostname}/realms/teehr"
   KEYCLOAK_JWKS_URL: "http://keycloak-service:8080/realms/teehr/protocol/openid-connect/certs"

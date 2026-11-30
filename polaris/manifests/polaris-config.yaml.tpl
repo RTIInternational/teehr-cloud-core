@@ -3,6 +3,8 @@ kind: ConfigMap
 metadata:
   name: polaris-config
 data:
+  # Read at pod start: the pods' teehr.io/config annotation carries the vars used here,
+  # so changing one rolls them. Using a new var here? Add it there too.
   application.properties: |
     # Persistence: PostgreSQL Configuration
     polaris.persistence.type=relational-jdbc

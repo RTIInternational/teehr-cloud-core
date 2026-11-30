@@ -6,6 +6,8 @@ metadata:
     app: teehr-api
     component: backend
 data:
+  # Read at pod start: the pods' teehr.io/config annotation carries the vars used here,
+  # so changing one rolls them. Using a new var here? Add it there too.
   TRINO_HOST: "trino"
   TRINO_PORT: "8080"
   TRINO_USER: "teehr"
