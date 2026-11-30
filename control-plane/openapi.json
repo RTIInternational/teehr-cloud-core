@@ -7964,8 +7964,15 @@
         "responses": {
           "200": {
             "content": {
+              "application/geo+json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DataPageOut"
+                }
               },
               "application/vnd.apache.arrow.stream": {
                 "schema": {
@@ -7980,7 +7987,7 @@
                 }
               }
             },
-            "description": "A page of the run's results: JSON by default, or Arrow / Parquet when the Accept header asks (as reading a dataset)."
+            "description": "A page of the run's results: JSON by default, or Arrow / Parquet / GeoJSON (with output.geometry) when the Accept header asks (as reading a dataset)."
           },
           "400": {
             "content": {

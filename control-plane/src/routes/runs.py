@@ -27,6 +27,7 @@ from src.config import Settings
 from src.errors import problem
 from src.evaluations import SpecProblems, plan
 from src.formats import ARROW_STREAM, PARQUET
+from src.geometry import GEOJSON
 from src.jobs import ACTIVE as ACTIVE_JOBS
 from src.jobs import cancel, reconcile
 from src.kube import Kube, KubeError, get_kube
@@ -41,7 +42,7 @@ from src.routes.projects import (
     _authorize,
     _errors,
 )
-from src.schemas import DistinctOut, LogsOut
+from src.schemas import DataPageOut, DistinctOut, LogsOut
 
 router = APIRouter(prefix="/v1/projects/{name}/runs", tags=["runs"])
 
@@ -202,16 +203,19 @@ def get_run(
 @router.get(
     "/{run_id}/results",
     operation_id="read_run_results",
+    response_model=DataPageOut,
     responses={
         **_errors(400, 401, 403, 404, 409, 410, 502, 503),
         200: {
             "description": (
-                "A page of the run's results: JSON by default, or Arrow / Parquet when "
-                "the Accept header asks (as reading a dataset)."
+                "A page of the run's results: JSON by default, or Arrow / Parquet / "
+                "GeoJSON (with output.geometry) when the Accept header asks (as "
+                "reading a dataset)."
             ),
             "content": {
                 ARROW_STREAM: {"schema": {"type": "string", "format": "binary"}},
                 PARQUET: {"schema": {"type": "string", "format": "binary"}},
+                GEOJSON: {"schema": {"type": "object"}},
             },
         },
     },
