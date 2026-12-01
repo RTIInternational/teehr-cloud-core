@@ -548,8 +548,10 @@ def store(
 #: Rows per row group of a results table. Results are read a selection at a time (a
 #: map's one row per location, a location's rows across a key), and a reader skips
 #: the row groups whose statistics rule a selection out: small groups make a
-#: selection of a few thousand rows one or two groups, not a whole file's.
-RESULTS_ROW_GROUP_ROWS = 10_000
+#: selection of a few thousand rows one or two groups, not a whole file's. Not much
+#: smaller: a whole-table scan (distinct values) reads each group's columns
+#: separately, and ~2,700-row groups made one 3x slower than 122k-row ones.
+RESULTS_ROW_GROUP_ROWS = 25_000
 
 
 def sorted_results(table: pa.Table, keys: list[str]) -> pa.Table:
