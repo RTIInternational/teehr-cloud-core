@@ -99,6 +99,9 @@ class Settings:
     #: Origins whose pages may call the API from a browser ("*": any, without
     #: credentials); none: no CORS headers.
     cors_origins: tuple[str, ...] = ()
+    #: DuckDB threads for one ``distinct``. They issue its S3 reads, so more of them
+    #: than CPUs keeps more requests in flight (a big table is hundreds of files).
+    distinct_threads: int = 16
     # Keycloak admin API, for the realm roles that carry project access.
     # None = membership isn't turned into data access.
     keycloak_admin_url: str | None = None
@@ -225,6 +228,7 @@ def get_settings() -> Settings:
         system_writer_roles=_csv(os.getenv("SYSTEM_PROJECT_WRITER_ROLES")),
         system_writers=_csv(os.getenv("SYSTEM_PROJECT_WRITERS")),
         cors_origins=_csv(os.getenv("CORS_ORIGINS")),
+        distinct_threads=int(os.getenv("DISTINCT_THREADS") or 16),
         keycloak_admin_url=os.getenv("KEYCLOAK_ADMIN_URL") or None,
         keycloak_realm=os.getenv("KEYCLOAK_REALM", "teehr"),
         staging_bucket=os.getenv("STAGING_BUCKET") or None,

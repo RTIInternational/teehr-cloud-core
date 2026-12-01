@@ -13,6 +13,8 @@ data:
   KEYCLOAK_JWKS_URL: "http://keycloak-service:8080/realms/teehr/protocol/openid-connect/certs"
   # Pages that may call the API from a browser (the dashboards), as teehr-api.
   CORS_ORIGINS: "${var.allowedOrigins}"
+  # DuckDB threads per distinct question: they issue its S3 reads (default 16).
+  DISTINCT_THREADS: "${var.controlPlane.distinctThreads || ''}"
   # teehr-control-plane-jobs: tokens a job acts as its caller with (token
   # exchange, ADR-0014) are issued to the exchange client.
   KEYCLOAK_ALLOWED_AUDIENCES: "teehr-api,teehr-frontend,teehr-frontend-local-dev,jupyterhub,teehr-control-plane-docs,teehr-control-plane-jobs"
