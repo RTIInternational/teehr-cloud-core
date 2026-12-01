@@ -1,19 +1,22 @@
-"""Seed a local (KinD) control plane with data to test against. Local only.
+"""Seed a local (KinD) control plane from a seed bundle. Local only.
 
 Through the API, as the local ``admin`` user (password = username, as every local
-user), so seeding exercises the same paths a client uses:
+user), so seeding exercises the same paths a client uses.
 
-- ``public``: a ``usgs_gages`` layer, ``usgs_inst_streamflow`` observations,
-  ``nwm31_short_range`` and ``nwm31_medium_range_mem1`` forecasts (one series
-  table) and a ``usgs_nwm31`` crosswalk. The data is teehr-core's hydro test fixture:
-  three USGS gages and their NWM 3.1 reaches, a few days in October 2026.
-- ``demo``: a project with ``user`` as a writer and two saved evaluations of the
-  public datasets, each run once so results are there to look at.
+A bundle is a directory with a ``bundle.json``: its projects, each with datasets to
+register (``create``: the body ``POST /datasets`` takes) and fill (``data``: a
+``.parquet`` file sent as Arrow, or a ``.json`` file of rows; ``unit``: the data's
+unit; ``mode``: the write's, e.g. ``overwrite`` for percentiles, which have no
+key; ``series``: rows for the dataset's series table), members, and evaluation
+specs (``.json`` or ``.yaml``) to save and run. ``SEED_BUNDLE`` names it; the
+default is this directory's ``bundle``, teehr-core's hydro test fixture (three
+gages, a few days of NWM 3.1, a demo project). A deployment can give its own (the
+Garden variable ``localSeed``).
 
-Safe to run again: datasets are created when missing and written only while empty
-(so a redeploy doesn't touch them, and runs after it stay incremental); saving an
-unchanged evaluation saves nothing; runs only start for evaluations without
-results.
+Safe to run again: projects and datasets are created when missing and written only
+while empty (so a redeploy doesn't touch them, and runs after it stay incremental);
+saving an unchanged evaluation saves nothing; runs only start for evaluations
+without results.
 """
 
 import base64
@@ -26,8 +29,10 @@ from pathlib import Path
 import httpx
 import pyarrow as pa
 import pyarrow.parquet as pq
+import yaml
 
 HERE = Path(__file__).parent
+BUNDLE = Path(os.environ.get("SEED_BUNDLE") or HERE / "bundle")
 API = os.environ.get("API_URL", "http://teehr-control-plane:8000") + "/v1"
 TOKEN_URL = os.environ.get(
     "TOKEN_URL",
@@ -36,7 +41,10 @@ TOKEN_URL = os.environ.get(
 CLIENT_ID = os.environ.get("CLIENT_ID", "jupyterhub")
 CLIENT_SECRET = os.environ.get("CLIENT_SECRET", "local-jupyterhub-client-secret")
 ARROW = "application/vnd.apache.arrow.stream"
-SOURCE = "teehr-core hydro test fixture (USGS NWIS, NOAA NWM 3.1)"
+#: How often and how long (seconds) to try starting a run while the project is at
+#: its limit of running jobs.
+RUN_SLOT_POLL = 10
+RUN_SLOT_WAIT = 1200
 
 
 def log(msg: str) -> None:
@@ -85,12 +93,8 @@ class Api:
                          params={"limit": 1})  # fmt: skip
         return not resp.json()["rows"]
 
-    def write_arrow(
-        self, project: str, dataset: str, table: pa.Table, **params
-    ) -> bool:
-        """Write ``table`` if the dataset is empty; whether it did."""
-        if not self.empty(project, dataset):
-            return False
+    def write_arrow(self, project: str, dataset: str, table: pa.Table, **params):
+        """Write ``table`` (upserted)."""
         sink = pa.BufferOutputStream()
         with pa.ipc.new_stream(sink, table.schema) as writer:
             writer.write_table(table)
@@ -100,12 +104,31 @@ class Api:
             headers={"Content-Type": ARROW},
         )  # fmt: skip
         log(f"  wrote {table.num_rows} rows to {project}.{dataset}")
-        return True
 
-    def write_json(self, project: str, dataset: str, rows: list[dict]) -> None:
-        """Write ``rows`` (upserted) as they are."""
-        self.call("POST", f"/projects/{project}/datasets/{dataset}/data", json=rows)
+    def write_json(self, project: str, dataset: str, rows: list[dict], **params):
+        """Write ``rows`` as they are."""
+        self.call("POST", f"/projects/{project}/datasets/{dataset}/data",
+                  params=params, json=rows)  # fmt: skip
         log(f"  wrote {len(rows)} rows to {project}.{dataset}")
+
+
+def rows(path: Path) -> pa.Table | list[dict]:
+    """A data file's rows: Arrow from Parquet, a list from JSON."""
+    if path.suffix == ".parquet":
+        return pq.read_table(path)
+    return json.loads(path.read_text())
+
+
+def write(api: Api, project: str, dataset: str, path: Path, **params) -> bool:
+    """Write ``path``'s rows to ``dataset`` if it's empty; whether it did."""
+    if not api.empty(project, dataset):
+        return False
+    data = rows(path)
+    if isinstance(data, list):
+        api.write_json(project, dataset, data, **params)
+    else:
+        api.write_arrow(project, dataset, data, **params)
+    return True
 
 
 def ensure_dataset(api: Api, project: str, body: dict) -> None:
@@ -126,102 +149,86 @@ def ready(api: Api, project: str) -> None:
     sys.exit(f"project {project} isn't ready")
 
 
-def seed_public(api: Api) -> None:
-    log("public:")
-    ready(api, "public")
-    series = pq.read_table(HERE / "usgs_inst_streamflow__series.parquet")
-
-    ensure_dataset(api, "public", {
-        "type": "layer", "name": "usgs_gages", "source": SOURCE,
-        "description": "USGS stream gages",
-        "attributes": [{"name": "state_code", "type": "string"},
-                       {"name": "drainage_area_mi2", "type": "float64"}],
-    })  # fmt: skip
-    gages = [
-        {"location_key": r["location_key"], "name": r["name"],
-         "geometry": {"type": "Point", "coordinates": [r["longitude"], r["latitude"]]},
-         "state_code": r["state_code"], "drainage_area_mi2": r["drainage_area_mi2"]}
-        for r in series.to_pylist()
-    ]  # fmt: skip
-    if api.empty("public", "usgs_gages"):
-        api.write_json("public", "usgs_gages", gages)
-
-    ensure_dataset(api, "public", {
-        "type": "timeseries", "name": "usgs_inst_streamflow", "role": "observed",
-        "variable": "streamflow", "statistic": "inst", "optional_columns": ["approval_status"],
-        "location_layer": "usgs_gages", "source": SOURCE,
-        "description": "USGS instantaneous streamflow",
-    })  # fmt: skip
-    obs = pq.read_table(HERE / "usgs_inst_streamflow.parquet")
-    written = api.write_arrow("public", "usgs_inst_streamflow",
-                              obs.select(["series_key", "value_time", "value", "approval_status"]),
-                              unit="[cft_i]/s")  # fmt: skip
-    if written:  # its series' locations, once the writes have added the series
-        api.write_json("public", "usgs_inst_streamflow_series", [
-            {"series_key": r["series_key"], "location_key": r["location_key"],
-             "resolution": r["resolution"]} for r in series.to_pylist()
-        ])  # fmt: skip
-
-    nwm_series = [{"name": "feature_id", "type": "int64"}]
-    ensure_dataset(api, "public", {
-        "type": "timeseries", "name": "nwm31_short_range", "role": "forecast",
-        "variable": "streamflow", "statistic": "inst", "source": SOURCE,
-        "series_attributes": nwm_series, "description": "NWM 3.1 short-range",
-    })  # fmt: skip
-    ensure_dataset(api, "public", {
-        "type": "timeseries", "name": "nwm31_medium_range_mem1", "role": "forecast",
-        "variable": "streamflow", "statistic": "inst", "source": SOURCE,
-        "series_table": "nwm31_short_range_series",
-        "description": "NWM 3.1 medium-range, member 1",
-    })  # fmt: skip
-    written = False
-    for name in ("nwm31_short_range", "nwm31_medium_range_mem1"):
-        fc = pq.read_table(HERE / f"{name}.parquet")
-        columns = ["series_key", "reference_time", "value_time", "value"]
-        written = api.write_arrow("public", name, fc.select(columns)) or written
-    if written:
-        reaches = pq.read_table(HERE / "nwm31__series.parquet").to_pylist()
-        api.write_json("public", "nwm31_short_range_series", reaches)
-
-    ensure_dataset(api, "public", {
-        "type": "crosswalk", "name": "usgs_nwm31", "left": "usgs_inst_streamflow",
-        "right": "nwm31_short_range", "source": "USGS NLDI",
-        "description": "USGS gages to their NWM 3.1 reaches",
-    })  # fmt: skip
-    links = pq.read_table(HERE / "usgs_nwm31_crosswalk.parquet")
-    api.write_arrow("public", "usgs_nwm31", links.select(["left_key", "right_key"]))
+def seed_datasets(api: Api, project: str, datasets: list[dict]) -> None:
+    for entry in datasets:
+        body = entry["create"]
+        name = body["name"]
+        ensure_dataset(api, project, body)
+        if "data" not in entry:
+            continue
+        params = {k: entry[k] for k in ("unit", "mode") if k in entry}
+        written = write(api, project, name, BUNDLE / entry["data"], **params)
+        if written and "series" in entry:
+            # Its series' attributes, once the writes have added the series.
+            series = body.get("series_table") or f"{name}_series"
+            data = rows(BUNDLE / entry["series"])
+            if isinstance(data, list):
+                api.write_json(project, series, data)
+            else:
+                api.write_arrow(project, series, data)
 
 
-def seed_demo(api: Api) -> None:
-    log("demo:")
-    if not api.exists("/projects/demo"):
-        api.call("POST", "/projects", json={
-            "name": "demo", "display_name": "Demo",
-            "description": "Seeded evaluations of the public NWM 3.1 and USGS datasets",
-        })  # fmt: skip
-        log("  created demo")
-    ready(api, "demo")
-    user = subject(sign_in("user"))
-    api.call("PUT", f"/projects/demo/members/{user}", json={"role": "write"})
-    api.sign_in()  # carries the demo project role now
-    for path in sorted(HERE.glob("evaluation_*.json")):
-        slug = path.stem.removeprefix("evaluation_")
-        saved = api.call("PUT", f"/projects/demo/evaluations/{slug}",
-                         json=json.loads(path.read_text())).json()  # fmt: skip
+def spec(path: Path) -> dict:
+    text = path.read_text()
+    return json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
+
+
+def seed_evaluations(api: Api, project: str, paths: list[str]) -> None:
+    for relative in paths:
+        path = BUNDLE / relative
+        slug = path.stem
+        saved = api.call("PUT", f"/projects/{project}/evaluations/{slug}",
+                         json=spec(path)).json()  # fmt: skip
         log(f"  {slug}: version {saved['version']}"
             + (" (saved)" if saved["changed"] else ""))  # fmt: skip
-        results = f"/projects/demo/datasets/results_{slug}_v{saved['version']}"
-        runs = api.call("GET", f"/projects/demo/evaluations/{slug}/runs").json()
+        results = f"/projects/{project}/datasets/results_{slug}_v{saved['version']}"
+        runs = api.call("GET", f"/projects/{project}/evaluations/{slug}/runs").json()
         going = [r for r in runs if r["status"] in ("queued", "running")]
         if not api.exists(results) and not going:
-            run = api.call("POST", f"/projects/demo/evaluations/{slug}/runs").json()
+            run = start_run(api, project, slug)
             log(f"  {slug}: started run {run['id']}")
 
 
+def start_run(api: Api, project: str, slug: str) -> dict:
+    """Start a run of ``slug``, waiting while the project has as many jobs running
+    as it may (HTTP 429)."""
+    path = f"/projects/{project}/evaluations/{slug}/runs"
+    waited = 0
+    while True:
+        resp = api.call("POST", path, ok=(200, 201, 202, 429))
+        if resp.status_code != 429:
+            return resp.json()
+        if waited == 0:
+            log(f"  {slug}: waiting for a run slot ({resp.json().get('detail', '')})")
+        time.sleep(RUN_SLOT_POLL)
+        waited += RUN_SLOT_POLL
+        api.sign_in()  # the token may expire while waiting
+        if waited >= RUN_SLOT_WAIT:
+            sys.exit(f"{slug}: no run slot in {project} after {waited}s")
+
+
+def seed_project(api: Api, entry: dict) -> None:
+    project = entry["name"]
+    log(f"{project}:")
+    if "create" in entry and not api.exists(f"/projects/{project}"):
+        api.call("POST", "/projects", json={"name": project, **entry["create"]})
+        log(f"  created {project}")
+    ready(api, project)
+    if entry.get("members"):
+        for user, role in entry["members"].items():
+            api.call("PUT", f"/projects/{project}/members/{subject(sign_in(user))}",
+                     json={"role": role})  # fmt: skip
+        api.sign_in()  # carries the project roles now
+    seed_datasets(api, project, entry.get("datasets", []))
+    seed_evaluations(api, project, entry.get("evaluations", []))
+
+
 def main() -> None:
+    bundle = json.loads((BUNDLE / "bundle.json").read_text())
+    log(f"seeding {BUNDLE}: {bundle.get('description', '')}")
     api = Api("admin")
-    seed_public(api)
-    seed_demo(api)
+    for entry in bundle["projects"]:
+        seed_project(api, entry)
     log("seeded")
 
 

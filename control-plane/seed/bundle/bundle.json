@@ -1,0 +1,91 @@
+{
+  "description": "teehr-core's hydro test fixture: three USGS gages and their NWM 3.1 reaches, a few days in October 2026, and a demo project with evaluations of them.",
+  "projects": [
+    {
+      "name": "public",
+      "datasets": [
+        {
+          "create": {
+            "type": "layer",
+            "name": "usgs_gages",
+            "source": "teehr-core hydro test fixture (USGS NWIS, NOAA NWM 3.1)",
+            "description": "USGS stream gages",
+            "attributes": [
+              {"name": "state_code", "type": "string"},
+              {"name": "drainage_area_mi2", "type": "float64"}
+            ]
+          },
+          "data": "rows/usgs_gages.json"
+        },
+        {
+          "create": {
+            "type": "timeseries",
+            "name": "usgs_inst_streamflow",
+            "role": "observed",
+            "variable": "streamflow",
+            "statistic": "inst",
+            "optional_columns": ["approval_status"],
+            "location_layer": "usgs_gages",
+            "source": "teehr-core hydro test fixture (USGS NWIS, NOAA NWM 3.1)",
+            "description": "USGS instantaneous streamflow"
+          },
+          "data": "rows/usgs_inst_streamflow.parquet",
+          "unit": "[cft_i]/s",
+          "series": "rows/usgs_inst_streamflow_series.json"
+        },
+        {
+          "create": {
+            "type": "timeseries",
+            "name": "nwm31_short_range",
+            "role": "forecast",
+            "variable": "streamflow",
+            "statistic": "inst",
+            "source": "teehr-core hydro test fixture (USGS NWIS, NOAA NWM 3.1)",
+            "series_attributes": [{"name": "feature_id", "type": "int64"}],
+            "description": "NWM 3.1 short-range"
+          },
+          "data": "rows/nwm31_short_range.parquet",
+          "series": "rows/nwm31_short_range_series.json"
+        },
+        {
+          "create": {
+            "type": "timeseries",
+            "name": "nwm31_medium_range_mem1",
+            "role": "forecast",
+            "variable": "streamflow",
+            "statistic": "inst",
+            "source": "teehr-core hydro test fixture (USGS NWIS, NOAA NWM 3.1)",
+            "series_table": "nwm31_short_range_series",
+            "description": "NWM 3.1 medium-range, member 1"
+          },
+          "data": "rows/nwm31_medium_range_mem1.parquet"
+        },
+        {
+          "create": {
+            "type": "crosswalk",
+            "name": "usgs_nwm31",
+            "left": "usgs_inst_streamflow",
+            "right": "nwm31_short_range",
+            "source": "USGS NLDI",
+            "description": "USGS gages to their NWM 3.1 reaches"
+          },
+          "data": "rows/usgs_nwm31.parquet"
+        }
+      ]
+    },
+    {
+      "name": "demo",
+      "create": {
+        "display_name": "Demo",
+        "description": "Seeded evaluations of the public NWM 3.1 and USGS datasets"
+      },
+      "members": {"user": "write"},
+      "evaluations": [
+        "evaluations/nwm31_by_lead_time.json",
+        "evaluations/nwm31_by_state.json",
+        "evaluations/nwm31_skill_vs_persistence.json",
+        "evaluations/nwm31_vs_usgs.json"
+      ]
+    }
+  ]
+}

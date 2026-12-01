@@ -868,8 +868,14 @@ def write_dataset(
     tables = _require_tables(tables)
     record = _dataset(session, project, dataset)
     typed = record.kind in TYPED
-    # Typed datasets upsert on their key; one without a key (percentiles) appends.
-    mode = mode or ("upsert" if typed and record.key_columns else "append")
+    # Typed datasets upsert on their key; one without a key (percentiles) is
+    # written whole (overwrite), which replaces it, so that's asked for by name.
+    if typed and not record.key_columns and mode != "overwrite":
+        raise _unprocessable(
+            f"{record.kind} datasets have no key: write one whole with "
+            "mode=overwrite (it replaces the table)"
+        )
+    mode = mode or ("upsert" if typed else "append")
     if typed and mode == "append":
         raise _unprocessable(
             f"{record.kind} datasets take upsert or overwrite, not append"

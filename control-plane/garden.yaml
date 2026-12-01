@@ -59,13 +59,18 @@ spec:
 
 ---
 
-# Local only: public datasets (USGS, NWM 3.1, a gauges layer, a crosswalk) and a
-# demo project with two evaluations, run once, so there's something to test
-# against after every deploy (seed/seed.py; safe to run again).
+# Local only: seed the control plane from a seed bundle (seed/seed.py; safe to run
+# again), so there's something to test against after every deploy. The bundle is
+# var.localSeed, a directory relative to this one (a deployment's own data); without
+# it, seed/bundle: teehr-core's hydro test fixture (three gages, a few days of NWM
+# 3.1, a demo project). The files are streamed into the job's pod, so a bundle can be
+# any size.
 kind: Deploy
 type: exec
 name: control-plane-local-seed
-description: Seed the local control plane with public datasets and demo evaluations
+description: Seed the local control plane from a seed bundle
+# The seed waits for evaluation runs to start (a project runs two jobs at a time).
+timeout: 2400
 dependencies:
   - deploy.teehr-control-plane
   - deploy.keycloak-local-users-bootstrap
@@ -76,9 +81,24 @@ spec:
     - bash
     - -c
     - >-
-      K="kubectl --context kind-kind -n ${environment.namespace}" &&
-      $K create configmap control-plane-seed --from-file=./seed --dry-run=client -o yaml | $K apply -f - &&
-      $K delete job control-plane-seed --ignore-not-found=true &&
+      set -o pipefail;
+      K="kubectl --context kind-kind -n ${environment.namespace}";
+      B="${var.localSeed || './seed/bundle'}";
+      [ -f "$B/bundle.json" ] || { echo "no seed bundle at $B (bundle.json)" >&2; exit 1; };
+      $K delete job control-plane-seed --ignore-not-found=true --wait=true &&
+      $K delete configmap control-plane-seed --ignore-not-found=true &&
       sed "s|__IMAGE__|${actions.build.teehr-control-plane.outputs.deploymentImageId}|" ./manifests/seed-job.yaml | $K apply -f - &&
-      { $K wait --for=condition=Complete job/control-plane-seed --timeout=600s; status=$?;
-        $K logs job/control-plane-seed; exit $status; }
+      for i in $(seq 120); do
+        P=$($K get pod -l job-name=control-plane-seed -o name 2>/dev/null | head -1);
+        [ -n "$P" ] && $K exec "$P" -c receive -- true 2>/dev/null && break; sleep 1;
+      done &&
+      export COPYFILE_DISABLE=1 &&
+      tar --no-xattrs -cf - -C ./seed seed.py | $K exec -i "$P" -c receive -- tar -xf - -C /seed &&
+      tar --no-xattrs -chf - -C "$B" . | $K exec -i "$P" -c receive -- sh -c 'mkdir -p /seed/bundle && tar -xf - -C /seed/bundle && touch /seed/.ready' &&
+      { status=1;
+        for i in $(seq 900); do
+          S=$($K get job control-plane-seed -o jsonpath='{.status.succeeded}/{.status.failed}');
+          [ "$S" = "1/" ] && { status=0; break; }; [ "$S" != "/" ] && break; sleep 2;
+        done;
+        [ "$S" = "/" ] && echo "seed job still running after 30 minutes" >&2;
+        $K logs job/control-plane-seed -c seed; exit $status; }

@@ -1,0 +1,17 @@
+[
+ {
+  "series_key": "nwm31-4512772",
+  "feature_id": 4512772,
+  "resolution": "PT1H"
+ },
+ {
+  "series_key": "nwm31-8786017",
+  "feature_id": 8786017,
+  "resolution": "PT1H"
+ },
+ {
+  "series_key": "nwm31-23963021",
+  "feature_id": 23963021,
+  "resolution": "PT1H"
+ }
+]

@@ -1,0 +1,17 @@
+[
+ {
+  "series_key": "usgs-01646500",
+  "location_key": "usgs-01646500",
+  "resolution": "PT5M"
+ },
+ {
+  "series_key": "usgs-02087500",
+  "location_key": "usgs-02087500",
+  "resolution": "PT15M"
+ },
+ {
+  "series_key": "usgs-12134500",
+  "location_key": "usgs-12134500",
+  "resolution": "PT15M"
+ }
+]

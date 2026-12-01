@@ -198,6 +198,21 @@ def test_derived_datasets_are_registered_from_an_observed_timeseries(client, dat
     assert resp.status_code == 422 and "not a timeseries" in resp.text
 
 
+def test_a_dataset_without_a_key_is_written_whole(client, datasets):
+    """Percentiles have no key (builds replace them whole): a write must say
+    mode=overwrite, rather than fall to append, which typed datasets refuse."""
+    derived(client, "percentiles", "usgs_p")
+    url = "/v1/projects/flood/datasets/usgs_p/data"
+    rows = [{"series_key": "usgs-1", "percentile": 85.0, "value": 3.0,
+             "count": 10, "years": 1.0}]  # fmt: skip
+    resp = client.post(url, json=rows, headers=ALICE)
+    assert resp.status_code == 422 and "mode=overwrite" in resp.text
+    resp = client.post(url, params={"mode": "upsert"}, json=rows, headers=ALICE)
+    assert resp.status_code == 422 and "mode=overwrite" in resp.text
+    resp = client.post(url, params={"mode": "overwrite"}, json=rows, headers=ALICE)
+    assert resp.status_code in (200, 201), resp.text
+
+
 def test_specs_using_derived_datasets_plan(client, datasets):
     derived(client, "percentiles", "usgs_p")
     derived(client, "naive_scale", "usgs_ns")
