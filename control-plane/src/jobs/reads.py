@@ -20,7 +20,6 @@ them; the control plane's own writes don't make any.
 from __future__ import annotations
 
 import bisect
-import hashlib
 import logging
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -39,6 +38,7 @@ from teehr_core.spec.expressions import to_duckdb
 from teehr_core.sql import lit, q
 from teehr_core.warehouse import Changes, TableState, changes, table_state
 
+from src.duck import s3_secret
 from src.expressions import compile_filter
 from src.tables import DataMismatch
 
@@ -404,34 +404,9 @@ class Warehouse:
             self._con.unregister("__rows")
 
     def _storage(self, table: Table) -> None:
-        """A DuckDB S3 secret for ``table``'s files, from the credentials Polaris
-        vended for it (scoped to its location, so tables don't share one)."""
-        p = table.io.properties
-        options = [
-            "TYPE s3",
-            f"REGION {lit(p.get('s3.region') or p.get('client.region') or self.access.region)}",
-            f"SCOPE {lit(table.metadata.location)}",
-        ]
-        if p.get("s3.access-key-id"):
-            options += [
-                f"KEY_ID {lit(p['s3.access-key-id'])}",
-                f"SECRET {lit(p['s3.secret-access-key'])}",
-            ]
-            if p.get("s3.session-token"):
-                options.append(f"SESSION_TOKEN {lit(p['s3.session-token'])}")
-        endpoint = p.get("s3.endpoint") or self.access.endpoint
-        if endpoint:
-            host = endpoint.split("://", 1)[-1].rstrip("/")
-            options += [
-                f"ENDPOINT {lit(host)}",
-                f"USE_SSL {'true' if endpoint.startswith('https') else 'false'}",
-            ]
-        if self.access.path_style or p.get("s3.path-style-access") == "true":
-            options.append("URL_STYLE 'path'")
-        name = (
-            "table_" + hashlib.sha256(table.metadata.location.encode()).hexdigest()[:16]
-        )
-        self._con.execute(f"CREATE OR REPLACE SECRET {name} ({', '.join(options)})")
+        """A DuckDB S3 secret for ``table``'s files (:func:`src.duck.s3_secret`)."""
+        s3_secret(self._con, table, self.access.region, self.access.endpoint,
+                  self.access.path_style)  # fmt: skip
 
     def close(self) -> None:
         self._con.close()

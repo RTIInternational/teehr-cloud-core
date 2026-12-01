@@ -11,8 +11,9 @@ query engine here. Routes depend on :func:`get_tables`, which tests replace.
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal, Protocol, TypeVar
+from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 
+import duckdb
 import pyarrow as pa
 import pyarrow.compute as pc
 from pyiceberg.catalog import Catalog, load_catalog
@@ -44,6 +45,10 @@ from teehr_core.warehouse import (  # noqa: F401
 )
 
 from src.config import Settings, get_settings
+from src.duck import COUNT, connection, group_counts, parquet_source, s3_secret
+
+if TYPE_CHECKING:
+    from src.expressions import Filter
 
 T = TypeVar("T")
 
@@ -151,6 +156,21 @@ class Tables(Protocol):
         """The table's current snapshot (None: no data yet), from its metadata, as
         the caller."""
 
+    def distinct(
+        self,
+        token: Token,
+        namespace: str,
+        name: str,
+        *,
+        columns: tuple[str, ...],
+        where: str | None,
+        compiled: "Filter | None",
+        snapshot_id: int | None,
+    ) -> ReadResult:
+        """The distinct combinations of ``columns`` among the rows ``where`` (the
+        shared expression language, ``compiled`` for the table) keeps, each with its
+        rows in a ``count_all`` column, as the caller; unordered."""
+
     def insert_missing(
         self, token: Token, namespace: str, name: str, data: pa.Table
     ) -> int:
@@ -237,6 +257,18 @@ def catalog_properties(
     if path_style:
         properties["s3.path-style-access"] = "true"
     return properties
+
+
+#: DuckDB errors that mean the query doesn't fit the data (not that reading failed).
+QUERY_ERRORS = (
+    duckdb.BinderException,
+    duckdb.ConversionException,
+    duckdb.InvalidInputException,
+)
+#: DuckDB's bounds for one ``distinct``, within the control plane's own (it serves
+#: requests on two workers).
+DISTINCT_MEMORY_LIMIT = "512MB"
+DISTINCT_THREADS = 2
 
 
 class PolarisTables:
@@ -455,6 +487,64 @@ class PolarisTables:
             return None if current is None else current.snapshot_id
 
         return self._guard(run)
+
+    def distinct(
+        self,
+        token: Token,
+        namespace: str,
+        name: str,
+        *,
+        columns: tuple[str, ...],
+        where: str | None,
+        compiled: "Filter | None",
+        snapshot_id: int | None,
+    ) -> ReadResult:
+        """PyIceberg plans the files the filter can match; DuckDB groups their rows,
+        reading only the columns it needs, so only the combinations reach Python. A
+        table with delete files is read by PyIceberg (which applies them) instead."""
+
+        def run() -> ReadResult:
+            pushdown = compiled.pushdown if compiled is not None else None
+            table, snap, scan = self._scan(
+                token, namespace, name, None, pushdown, snapshot_id, None
+            )
+            tasks = [] if scan is None else list(scan.plan_files())
+            if not tasks:
+                schema = table.schema().as_arrow()
+                fields = [*(schema.field(c) for c in columns), (COUNT, pa.int64())]
+                return ReadResult(pa.schema(fields).empty_table(), snap)
+            con = connection(DISTINCT_MEMORY_LIMIT, DISTINCT_THREADS)
+            try:
+                if any(t.delete_files for t in tasks):
+                    rest = compiled.residual_columns if compiled is not None else ()
+                    rows = table.scan(
+                        row_filter=pushdown or AlwaysTrue(),
+                        selected_fields=tuple(dict.fromkeys([*columns, *rest])),
+                        snapshot_id=snap,
+                    ).to_arrow()
+                    con.register("__rows", compiled.apply(rows) if compiled else rows)
+                    return ReadResult(group_counts(con, "__rows", columns), snap)
+                p = self._properties
+                s3_secret(
+                    con,
+                    table,
+                    p.get("s3.region", "us-east-1"),
+                    p.get("s3.endpoint"),
+                    p.get("s3.path-style-access") == "true",
+                )
+                source = parquet_source([t.file.file_path for t in tasks])
+                return ReadResult(group_counts(con, source, columns, where), snap)
+            finally:
+                con.close()
+
+        try:
+            return self._guard(run)
+        except TableError as exc:
+            # A filter DuckDB can't apply to these columns (e.g. text against a
+            # number) is the caller's to fix, not the catalog's.
+            if isinstance(exc.__cause__, QUERY_ERRORS):
+                raise DataMismatch(str(exc.__cause__)) from exc.__cause__
+            raise
 
     def write_file(
         self, token: Token, namespace: str, name: str, data: pa.Table, file_name: str

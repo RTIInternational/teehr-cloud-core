@@ -43,6 +43,21 @@ def make_rows(n, start=0):
     )
 
 
+def fake_distinct(table, columns, where):
+    """What ``Tables.distinct`` gives over ``table``: the real query, in DuckDB."""
+    from teehr_core.engine.connect import memory_connection
+
+    from src.duck import group_counts
+
+    con = memory_connection()
+    try:
+        con.execute("SET TimeZone = 'UTC'")
+        con.register("__rows", table)
+        return group_counts(con, "__rows", tuple(columns), where)
+    finally:
+        con.close()
+
+
 class Snapshots:
     """Fake table storage with one table per snapshot, like Iceberg."""
 
@@ -55,6 +70,7 @@ class Snapshots:
         fake.read = self.read
         fake.count = self.count
         fake.current_snapshot = lambda token, ns, name: self.current
+        fake.distinct = self.distinct
 
     def commit(self, table):
         snapshot = (self.current or 100) + 1
@@ -87,6 +103,17 @@ class Snapshots:
 
     def count(self, token, ns, name, row_filter, snapshot_id):
         return self.by_snapshot[snapshot_id].num_rows
+
+    def distinct(self, token, ns, name, *, columns, where, compiled, snapshot_id):
+        self.reads.append(
+            {"distinct": columns, "where": where, "snapshot": snapshot_id}
+        )
+        if self.fail_with:
+            raise self.fail_with
+        snap = snapshot_id if snapshot_id is not None else self.current
+        if snap not in self.by_snapshot:
+            raise SnapshotGone("expired")
+        return ReadResult(fake_distinct(self.by_snapshot[snap], columns, where), snap)
 
 
 @pytest.fixture
@@ -444,8 +471,8 @@ def test_distinct_lists_each_combination_with_its_rows(client, lake):
     ).json()
     assert two["values"] == [["a", 2.0], ["a", None], ["b", 1.0], ["b", None]]
     assert two["counts"] == [1, 1, 2, 1]
-    # Only the columns asked for (and what the filter needs) are read.
-    assert lake.reads[-1]["columns"] == ("location_id", "value")
+    # The columns asked for are what's grouped.
+    assert lake.reads[-1]["distinct"] == ("location_id", "value")
 
 
 def test_distinct_counts_only_the_rows_the_filter_keeps(client, lake):
@@ -458,7 +485,8 @@ def test_distinct_counts_only_the_rows_the_filter_keeps(client, lake):
     assert resp.status_code == 200, resp.text
     assert resp.json()["values"] == [["b"]]
     assert resp.json()["counts"] == [1]
-    assert lake.reads[-1]["columns"] == ("location_id", "value_time")
+    assert lake.reads[-1]["distinct"] == ("location_id",)
+    assert lake.reads[-1]["where"] == "hour(value_time) = 1"
 
 
 @pytest.mark.parametrize(
@@ -511,3 +539,67 @@ def test_distinct_answers_are_kept_per_snapshot(client, lake):
     assert newer["values"] == [["b"]] and newer["snapshot_id"] == lake.current
     # Still authorized each time.
     assert client.get(DISTINCT, params=params, headers=auth("carol")).status_code == 404
+
+
+def polaris_over(iceberg):
+    """``PolarisTables`` over the fixture's local catalog (its table registered in a
+    catalog named as PolarisTables names its own)."""
+    from pyiceberg.catalog.sql import SqlCatalog
+
+    from src.tables import PolarisTables
+
+    local = iceberg._catalog
+    props = {"uri": local.properties["uri"], "warehouse": local.properties["warehouse"]}
+    named = SqlCatalog("polaris", **props)
+    named.create_namespace("p")
+    named.register_table(
+        ("p", "fcst"), local.load_table(("p", "fcst")).metadata_location
+    )
+    return named, PolarisTables.at({"type": "sql", **props})
+
+
+def test_distinct_groups_the_planned_files_in_duckdb(iceberg):
+    """The real ``Tables.distinct``: files planned by the filter's pushdown, grouped
+    in DuckDB with the whole filter (functions too), the combinations only."""
+    from pyiceberg.expressions import EqualTo
+
+    from src.expressions import compile_filter
+
+    catalog, tables = polaris_over(iceberg)
+    cols = [*COLS, {"name": "value", "type": "float64"}]
+
+    def distinct(columns, where=None, snapshot_id=None):
+        compiled = compile_filter(where, cols) if where else None
+        return tables.distinct("token", "p", "fcst", columns=columns, where=where,
+                               compiled=compiled, snapshot_id=snapshot_id)  # fmt: skip
+
+    every = distinct(("series_key",))
+    assert (
+        every.snapshot_id
+        == catalog.load_table(("p", "fcst")).current_snapshot().snapshot_id
+    )
+    assert dict(zip(every.rows["series_key"].to_pylist(), every.rows["count_all"].to_pylist(),
+                    strict=True)) == {f"{p}{i}": 24 for p in "abc" for i in range(3)}  # fmt: skip
+    # The pushdown narrows the files; DuckDB applies the rest (hour()).
+    some = distinct(
+        ("series_key",), "series_key IN ('b1', 'c2') AND hour(value_time) < 6"
+    )
+    assert sorted(zip(some.rows["series_key"].to_pylist(), some.rows["count_all"].to_pylist(),
+                      strict=True)) == [("b1", 6), ("c2", 6)]  # fmt: skip
+    assert compile_filter("series_key = 'b1'", cols).pushdown == EqualTo(
+        "series_key", "b1"
+    )
+    # Nothing matches: no rows, the columns' types kept.
+    none = distinct(("series_key", "value"), "series_key = 'zz'")
+    assert none.rows.num_rows == 0
+    assert none.rows.schema.names == ["series_key", "value", "count_all"]
+
+
+def test_distinct_filter_that_cant_apply_is_the_callers(iceberg):
+    from src.tables import DataMismatch
+
+    _, tables = polaris_over(iceberg)
+    with pytest.raises(DataMismatch):
+        tables.distinct("token", "p", "fcst", columns=("series_key",),
+                        where="series_key > value_time", compiled=None,
+                        snapshot_id=None)  # fmt: skip
