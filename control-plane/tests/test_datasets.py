@@ -44,8 +44,13 @@ class FakeTables:
         self.tables[(namespace, name)] = columns
         return f"s3://warehouse/{namespace}/{name}"
 
-    def write(self, token, namespace, name, data, mode, overwrite_filter=None):
+    def write(self, token, namespace, name, data, mode, overwrite_filter=None,
+              properties=None):  # fmt: skip
         self.calls.append(("write", token, namespace, name))
+        self.write_properties = {
+            **getattr(self, "write_properties", {}),
+            name: properties,
+        }
         if self.fail_with:
             raise self.fail_with
         self.snapshot = getattr(self, "snapshot", 9_000_000_000_000_000_000) + 1

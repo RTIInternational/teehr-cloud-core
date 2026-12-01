@@ -49,8 +49,8 @@ class Lake:
         self.commits: dict[tuple[str, str], list[tuple[int, str, pa.Table]]] = {}
         write = fake.write
 
-        def logged(token, ns, name, data, mode, overwrite_filter=None):
-            result = write(token, ns, name, data, mode, overwrite_filter)
+        def logged(token, ns, name, data, mode, overwrite_filter=None, properties=None):
+            result = write(token, ns, name, data, mode, overwrite_filter, properties)
             self.commits.setdefault((ns, name), []).append(
                 (
                     result.snapshot_id,
@@ -324,6 +324,10 @@ def test_a_run_reads_runs_and_writes_its_results(client, lake, jobs, tables):  #
     }  # fmt: skip
 
     assert {m for m, _, _ in tables.writes} == {"overwrite"}
+    # In small row groups, sorted by the stage's keys (see test_sorted_results).
+    assert tables.write_properties["results_e_v1"] == {
+        "write.parquet.row-group-limit": "10000"
+    }
     written = tables.written[("flood", "results_e_v1")][-1]
     rows = {r["primary_series_key"]: r for r in written.to_pylist()}
     for obs_key, sim_key in LINKS.items():  # the first three hours (the filter)
@@ -1620,3 +1624,26 @@ def test_results_that_cant_be_converted_are_named(
     filtered = client.get(url, params={"unit": "L/s", "columns": "count",
                                        "filter": "relative_median > 1"}, headers=ALICE)  # fmt: skip
     assert filtered.json()["code"] == "unit_not_convertible"
+
+
+def test_sorted_results_put_a_selection_together():
+    """Fewest distinct values first, so one value of every key but the gage is one
+    run of rows (a map's selection), whatever order the shards gave."""
+    from src.jobs.run import sorted_results
+
+    gages, bins, flows = ["g3", "g1", "g2"], ["b2", "b1"], ["all"]
+    rows = [(g, b, f) for g in gages for b in bins for f in flows]  # by gage (shards)
+    table = pa.table({
+        "primary_series_key": [g for g, _, _ in rows],
+        "lead_time_bin": [b for _, b, _ in rows],
+        "flow": [f for _, _, f in rows],
+        "metric": list(range(len(rows))),
+    })  # fmt: skip
+    out = sorted_results(table, ["primary_series_key", "lead_time_bin", "flow", "nope"])
+    assert out.num_rows == table.num_rows
+    assert list(zip(out["lead_time_bin"].to_pylist(),
+                    out["primary_series_key"].to_pylist(), strict=True)) == [
+        ("b1", "g1"), ("b1", "g2"), ("b1", "g3"),
+        ("b2", "g1"), ("b2", "g2"), ("b2", "g3"),
+    ]  # fmt: skip
+    assert sorted_results(table.slice(0, 1), ["flow"]).equals(table.slice(0, 1))

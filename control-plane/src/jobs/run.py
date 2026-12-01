@@ -476,9 +476,11 @@ def write_table(
     table: pa.Table,
     overwrite_filter: str | None = None,
     append: bool = False,
+    properties: dict[str, str] | None = None,
 ) -> int | None:
     """Replace a run table's rows (those ``overwrite_filter`` keeps, or all) with
     ``table``, or add ``table`` to them (``append``), in one snapshot; returns it.
+    ``properties``: table properties to hold for the write (set in its commit).
 
     The job commits the rows itself, as the caller, with the write gateway's own
     code (conform, filter, PyIceberg write), then reports the commit, which the
@@ -495,9 +497,12 @@ def write_table(
     except DataMismatch as exc:
         raise LoadFailed([f"writing {name}: {exc}"]) from None
     result = as_caller(
-        client, name,
-        lambda token: tables.write(token, project, name, data, mode, expression),
-    )  # fmt: skip
+        client,
+        name,
+        lambda token: tables.write(
+            token, project, name, data, mode, expression, properties=properties
+        ),
+    )
     if result.snapshot_id is not None:
         where = overwrite_filter if not append else None
         report(client, name, mode, where, data.num_rows, result.snapshot_id)
@@ -528,24 +533,57 @@ def store(
     run: dict,
     overwrite_filter: str | None = None,
     append: bool = False,
+    properties: dict[str, str] | None = None,
 ) -> dict:
     """Write one of the run's tables (results, pairs, state) with its lineage."""
     rows, columns = typed(table, run)
     dataset = run_table(client, kind, columns)
     snapshot = write_table(
-        client, tables, project, dataset, columns, rows, overwrite_filter, append
-    )
+        client, tables, project, dataset, columns, rows, overwrite_filter, append,
+        properties,
+    )  # fmt: skip
     return {"dataset": dataset, "rows": rows.num_rows, "snapshot_id": snapshot}
 
 
+#: Rows per row group of a results table. Results are read a selection at a time (a
+#: map's one row per location, a location's rows across a key), and a reader skips
+#: the row groups whose statistics rule a selection out: small groups make a
+#: selection of a few thousand rows one or two groups, not a whole file's.
+RESULTS_ROW_GROUP_ROWS = 10_000
+
+
+def sorted_results(table: pa.Table, keys: list[str]) -> pa.Table:
+    """``table`` sorted by its ``keys``, fewest distinct values first (ties in
+    ``keys`` order), so the rows of one value of every key but the many-valued ones
+    (e.g. a map's: one secondary dataset, period, flow and lead time, every gage)
+    are adjacent, in few row groups, wherever the run's shards put them."""
+    present = [k for k in keys if k in table.column_names]
+    if table.num_rows < 2 or not present:
+        return table
+    counts = {k: pc.count_distinct(table[k], mode="all").as_py() for k in present}
+    order = sorted(present, key=lambda k: counts[k])
+    return table.sort_by([(k, "ascending") for k in order])
+
+
 def store_results(
-    client: GrantClient, tables: Tables, project: str, table: pa.Table, run: dict
+    client: GrantClient,
+    tables: Tables,
+    project: str,
+    table: pa.Table,
+    run: dict,
+    keys: list[str],
 ) -> dict:
     """Write the run's results beside earlier runs' (a version's results table keeps
     every run's rows, by ``run_id``, as VeriRace's does): only this run's rows are
-    replaced, so a repeated write is safe. Pairs and state are replaced instead."""
-    return store(client, tables, project, "results", table, run,
-                 overwrite_filter=f"run_id = '{run['id']}'")  # fmt: skip
+    replaced, so a repeated write is safe. Pairs and state are replaced instead.
+
+    The rows are sorted by the final stage's ``keys`` (:func:`sorted_results`) and
+    written in small row groups, so reading a selection skips most of the table."""
+    return store(
+        client, tables, project, "results", sorted_results(table, keys), run,
+        overwrite_filter=f"run_id = '{run['id']}'",
+        properties={"write.parquet.row-group-limit": str(RESULTS_ROW_GROUP_ROWS)},
+    )  # fmt: skip
 
 
 def _parquet_bytes(table: pa.Table) -> bytes:
@@ -1115,7 +1153,12 @@ def _evaluate(
         out = {}
         if run.get("pairs") and pairs.num_rows:
             out["pairs"] = store(client, tables, project, "pairs", pairs, run)
-        out = {**store_results(client, tables, project, stages[-1], run), **out}
+        out = {
+            **store_results(
+                client, tables, project, stages[-1], run, parsed.aggregate[-1].group_by
+            ),
+            **out,
+        }
         return _finished(out, how, inputs, wh, dirty)
 
     # Shards: ranges of observed series keys (their state parts merge; without state,
@@ -1177,7 +1220,9 @@ def _evaluate(
             raise PlanError("the evaluation produced no pairs")
         stages = DuckDBBackend(dm=dm).summarize(parsed, first)
         pairs_out = outputs.commit_pairs(None)
-        out = store_results(client, tables, project, stages[-1], run)
+        out = store_results(
+            client, tables, project, stages[-1], run, parsed.aggregate[-1].group_by
+        )
         if pairs_out is not None:
             out["pairs"] = pairs_out
         if keys:
@@ -1209,7 +1254,9 @@ def _evaluate(
 
     # Computed: now the shards' pairs, in one commit, then results and state.
     pairs_out = outputs.commit_pairs(months_filter(dirty) if incremental else None)
-    out = store_results(client, tables, project, stages[-1], run)
+    out = store_results(
+        client, tables, project, stages[-1], run, parsed.aggregate[-1].group_by
+    )
     if pairs_out is not None:
         out["pairs"] = pairs_out
     out["state"] = {
