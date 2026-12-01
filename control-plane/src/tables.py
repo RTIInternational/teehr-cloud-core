@@ -107,6 +107,9 @@ class ReadResult:
 #: while its files were written (Keycloak's last minutes; #228).
 Token = str | Callable[[], str]
 
+#: A further filter on scanned rows: the rows of a batch it keeps.
+Keep = Callable[[pa.Table], pa.Table]
+
 
 class TokenAuth(AuthManager):
     """Catalog auth that asks ``token`` for the bearer token on every request."""
@@ -139,10 +142,14 @@ class Tables(Protocol):
         columns: tuple[str, ...] | None,
         row_filter: BooleanExpression | None,
         snapshot_id: int | None,
-        limit: int,
+        limit: int | None,
+        keep: Keep | None = None,
     ) -> ReadResult:
         """Scan as the caller: up to ``limit`` rows, from ``snapshot_id`` (or the
-        current snapshot), in the scan's order (fixed for a given snapshot)."""
+        current snapshot), in the scan's order (fixed for a given snapshot). ``keep``
+        filters the scanned rows further (what ``row_filter`` can't say), before
+        ``limit``: rows are taken a batch at a time, so a page needn't read the
+        table."""
 
     def count(
         self,
@@ -151,8 +158,10 @@ class Tables(Protocol):
         name: str,
         row_filter: BooleanExpression | None,
         snapshot_id: int | None,
+        keep: Keep | None = None,
     ) -> int:
-        """Rows matching ``row_filter`` in the snapshot, as the caller."""
+        """Rows matching ``row_filter`` (and ``keep``) in the snapshot, as the
+        caller."""
 
     def current_snapshot(self, token: Token, namespace: str, name: str) -> int | None:
         """The table's current snapshot (None: no data yet), from its metadata, as
@@ -426,18 +435,30 @@ class PolarisTables:
         columns: tuple[str, ...] | None,
         row_filter: BooleanExpression | None,
         snapshot_id: int | None,
-        limit: int,
+        limit: int | None,
+        keep: Keep | None = None,
     ) -> ReadResult:
         def run() -> ReadResult:
+            started = time.monotonic()
             table, snap, scan = self._scan(
-                token, namespace, name, columns, row_filter, snapshot_id, limit
-            )
+                token, namespace, name, columns, row_filter, snapshot_id,
+                limit if keep is None else None,
+            )  # fmt: skip
             if scan is None:
                 schema = table.schema().as_arrow()
                 if columns:
                     schema = pa.schema([schema.field(c) for c in columns])
                 return ReadResult(schema.empty_table(), None)
-            return ReadResult(scan.to_arrow(), snap)
+            if keep is None:
+                rows = scan.to_arrow()
+            else:
+                rows = _kept(scan.to_arrow_batch_reader(), keep, limit)
+            log.info(
+                "read %s.%s: %d rows (limit %s); filter %.300s%s; %.1fs",
+                namespace, name, rows.num_rows, limit, str(row_filter),
+                " and more" if keep is not None else "", time.monotonic() - started,
+            )  # fmt: skip
+            return ReadResult(rows, snap)
 
         return self._guard(run)
 
@@ -448,12 +469,20 @@ class PolarisTables:
         name: str,
         row_filter: BooleanExpression | None,
         snapshot_id: int | None,
+        keep: Keep | None = None,
     ) -> int:
         def run() -> int:
             _, _, scan = self._scan(
                 token, namespace, name, None, row_filter, snapshot_id, None
             )
-            return 0 if scan is None else scan.count()
+            if scan is None:
+                return 0
+            if keep is None:
+                return scan.count()
+            return sum(
+                keep(pa.Table.from_batches([b])).num_rows
+                for b in scan.to_arrow_batch_reader()
+            )
 
         return self._guard(run)
 
@@ -606,6 +635,21 @@ class PolarisTables:
 
 
 @lru_cache
+def _kept(batches: pa.RecordBatchReader, keep: Keep, limit: int | None) -> pa.Table:
+    """The rows ``keep`` keeps of ``batches``, read until ``limit`` are kept."""
+    parts, n = [], 0
+    for batch in batches:
+        rows = keep(pa.Table.from_batches([batch]))
+        parts.append(rows)
+        n += rows.num_rows
+        if limit is not None and n >= limit:
+            break
+    if not parts:
+        return batches.schema.empty_table()
+    kept = pa.concat_tables(parts)
+    return kept if limit is None else kept.slice(0, limit)
+
+
 def get_tables() -> Tables | None:
     """Table I/O as the caller, or None when Polaris isn't configured."""
     settings = get_settings()

@@ -169,11 +169,13 @@ def stored(client, tables):  # noqa: F811
         ],
     )
 
-    def read(token, ns, name, *, columns, row_filter, snapshot_id, limit):
+    def read(token, ns, name, *, columns, row_filter, snapshot_id, limit, keep=None):
         tables.read_filter = row_filter
         data = last_write(tables, name)
         if columns:
             data = data.select(list(columns))
+        if keep is not None:
+            data = keep(data)
         return ReadResult(data.slice(0, limit), 7)
 
     tables.read = read

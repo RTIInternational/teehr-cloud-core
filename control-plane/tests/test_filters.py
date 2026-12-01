@@ -43,6 +43,80 @@ def test_filters_split_into_pushdown_and_the_rest(text, pushed, rest):
     assert (compiled.residual is not None) == rest
 
 
+SPELLINGS = [
+    "'2026-11-01'",
+    "'2026-11-01T00:00:00'",
+    "'2026-11-01T00:00:00Z'",
+    "'2026-11-01 00:00:00+00:00'",
+    "'2026-10-31T19:00:00-05:00'",
+    "TIMESTAMP '2026-11-01'",
+    "CAST('2026-11-01' AS TIMESTAMP)",
+    "TIMESTAMPTZ '2026-11-01 00:00Z'",
+    "DATE '2026-11-01'",
+]
+TIMES = [
+    {"name": "zoned", "type": "timestamptz"},
+    {"name": "naive", "type": "timestamp"},
+    {"name": "day", "type": "date"},
+]
+
+
+@pytest.mark.parametrize("column", ["zoned", "naive", "day"])
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_every_spelling_of_a_time_is_pushed_down_alike(column, spelling):
+    """A time however it's written (without an offset: UTC) is pushed down as the
+    column stores it, so the scan skips files (else a read scans the table)."""
+    compiled = compile_filter(f"{column} >= {spelling}", TIMES)
+    assert compiled.residual is None
+    assert (
+        compiled.pushdown == compile_filter(f"{column} >= '2026-11-01'", TIMES).pushdown
+    )
+
+
+@pytest.mark.parametrize("column", ["zoned", "naive"])
+def test_times_in_between_and_in_are_pushed_down(column):
+    for text in (
+        f"{column} BETWEEN TIMESTAMP '2026-11-01' AND '2026-11-02 00:00'",
+        f"{column} IN ('2026-11-01', '2026-11-02T00:00:00Z')",
+    ):
+        assert compile_filter(text, TIMES).residual is None, text
+
+
+def test_a_time_of_day_against_a_date_is_refused_with_why():
+    compiled = compile_filter("day >= '2026-11-01T06:00'", TIMES)
+    assert compiled.residual is not None
+    rows = pa.table({"zoned": pa.array([None], pa.timestamp("us", tz="UTC")),
+                     "naive": pa.array([None], pa.timestamp("us")),
+                     "day": pa.array([None], pa.date32())})  # fmt: skip
+    with pytest.raises(DataMismatch, match="isn't a date"):
+        compiled.apply(rows)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "date_trunc('hour', zoned) = '2026-01-01T01:00:00'",
+        "date_trunc('hour', zoned) = TIMESTAMP '2026-01-01 01:00'",
+        "date_trunc('hour', naive) = '2026-01-01T01:00:00Z'",
+        "date_trunc('hour', naive) = '2025-12-31T20:00:00-05:00'",
+    ],
+)
+def test_the_rest_reads_times_as_utc_whatever_the_columns_zone(text):
+    times = [datetime(2026, 1, 1, h) for h in (0, 1, 2)]
+    rows = pa.table(
+        {
+            "zoned": pa.array([t.replace(tzinfo=UTC) for t in times],
+                              pa.timestamp("us", tz="UTC")),
+            "naive": pa.array(times, pa.timestamp("us")),
+            "day": pa.array([None] * 3, pa.date32()),
+        }
+    )  # fmt: skip
+    compiled = compile_filter(text, TIMES)
+    assert compiled.residual is not None
+    kept = compiled.apply(rows)
+    assert kept["naive"].to_pylist() == [datetime(2026, 1, 1, 1)]
+
+
 @pytest.mark.parametrize(
     ("text", "why"),
     [
@@ -113,7 +187,7 @@ def scans(lake):  # noqa: F811
     """The fake scan applies the pushed-down filter, as Iceberg would."""
     original = lake.read
 
-    def read_(token, ns, name, *, columns, row_filter, snapshot_id, limit):
+    def read_(token, ns, name, *, columns, row_filter, snapshot_id, limit, keep=None):
         result = original(token, ns, name, columns=None, row_filter=None,
                           snapshot_id=snapshot_id, limit=None)  # fmt: skip
         rows = result.rows
@@ -122,6 +196,8 @@ def scans(lake):  # noqa: F811
             rows = rows.filter(expression_to_pyarrow(bound))
         if columns:
             rows = rows.select(list(columns))
+        if keep is not None:
+            rows = keep(rows)
         lake.last = {"columns": columns, "limit": limit, "filter": row_filter}
         return ReadResult(rows.slice(0, limit), result.snapshot_id)
 
@@ -143,8 +219,9 @@ def test_reads_take_functions_and_page_through_them(client, scans):
         if cursor is None:
             break
     assert keys == [f"g{i}" for i in range(0, 48, 6)]
-    # The rest needed every row the scan matched.
-    assert scans.last["limit"] is None
+    # The rest is applied as rows are read, so the page limit still holds: the last
+    # page (rows 6..8) reads to the 10th kept row, not the whole table.
+    assert scans.last["limit"] == 10
 
 
 def test_pushdown_alone_keeps_the_page_limit(client, scans):

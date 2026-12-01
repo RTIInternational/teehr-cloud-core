@@ -73,7 +73,9 @@ class Lake:
     def put(self, name, table):
         self.data[("flood", name)] = table
 
-    def read(self, token, ns, name, *, columns, row_filter, snapshot_id, limit):
+    def read(
+        self, token, ns, name, *, columns, row_filter, snapshot_id, limit, keep=None
+    ):
         self.reads.append((ns, name, row_filter))
         if (ns, name) in self.data:
             table = self.data[(ns, name)]
@@ -87,6 +89,8 @@ class Lake:
             table = table.filter(expression_to_pyarrow(bound))
         if columns:
             table = table.select(list(columns))
+        if keep is not None:
+            table = keep(table)
         return ReadResult(table.slice(0, limit), 7_000 + len(name))
 
     def distinct(self, token, ns, name, *, columns, where, compiled, snapshot_id):

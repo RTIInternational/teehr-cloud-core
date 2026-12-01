@@ -6,13 +6,16 @@ A filter is split into what PyIceberg can push down to the scan (comparisons of 
 column with literals, ``IN``, ``BETWEEN``, ``IS [NOT] NULL``, and ``AND`` / ``OR`` /
 ``NOT`` of those), so Iceberg still skips files, and the rest (functions,
 arithmetic, ``CASE``, comparisons between columns), evaluated with Arrow on the rows
-the scan returns. A number is read in the column's stored unit (a timeseries'
+the scan returns. A time is ISO 8601 however it's written (a date, ``T`` or a space,
+``Z`` or an offset, quoted or as ``TIMESTAMP '...'`` / ``CAST``) and read as the
+column stores it; a time without an offset is UTC, as the warehouse stores times
+(:func:`as_stored`), so every spelling of a time is pushed down alike. A number is read in the column's stored unit (a timeseries'
 canonical unit), or, for a read in another unit, in that unit (:func:`in_units`).
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -38,6 +41,10 @@ _CASTS = {
     exp.DataType.Type.TIMESTAMP: pa.timestamp("us"),
     exp.DataType.Type.TIMESTAMPTZ: pa.timestamp("us", tz="UTC"),
 }
+#: Casts of a quoted time (``TIMESTAMP '2026-11-01'``): the quoted time, read as the
+#: column it's compared with stores times.
+_TIME_CASTS = {exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ,
+               exp.DataType.Type.DATE}  # fmt: skip
 _TRUNC = {"YEAR": "year", "QUARTER": "quarter", "MONTH": "month", "WEEK": "week",
           "DAY": "day", "HOUR": "hour", "MINUTE": "minute", "SECOND": "second"}  # fmt: skip
 
@@ -71,19 +78,15 @@ def compile_filter(text: str, columns: list[dict]) -> Filter:
     known = {c["name"]: c for c in columns}
     _check(tree, known)
     schema = iceberg_schema(columns)
+    types = {name: c.get("type") for name, c in known.items()}
     pushed, rest = [], []
     for part in _conjuncts(tree):
-        expression = None
-        for iso in (False, True):  # times with Z bind as +00:00
-            candidate = _to_iceberg(part, iso)
-            if candidate is None:
-                break
+        expression = _to_iceberg(part, types)
+        if expression is not None:
             try:
-                bind(schema, candidate, case_sensitive=True)
+                bind(schema, expression, case_sensitive=True)
             except Exception:  # a literal that doesn't fit the column
-                continue
-            expression = candidate
-            break
+                expression = None
         (pushed if expression is not None else rest).append(
             expression if expression is not None else part
         )
@@ -129,16 +132,46 @@ def _conjuncts(tree: exp.Expression) -> list[exp.Expression]:
 # --- pushdown -----------------------------------------------------------------
 
 
-def _iso(text: str) -> str:
-    """An ISO 8601 time with a ``Z`` as ``+00:00`` (what PyIceberg binds to a
-    timestamptz column); other strings as they are."""
-    if text.endswith(("Z", "z")):
-        try:
-            datetime.fromisoformat(text)
-        except ValueError:
-            return text
-        return text[:-1] + "+00:00"
-    return text
+def as_stored(text: str, kind: str | None) -> datetime | date | None:
+    """``text``, an ISO 8601 time, as a column of type ``kind`` stores it: an aware
+    UTC time for ``timestamptz``, a naive UTC time for ``timestamp``, a date for
+    ``date`` (when it's midnight). A time without an offset is UTC. None: not a time,
+    or not one ``kind`` holds.
+
+    >>> as_stored("2026-11-01", "timestamptz")
+    datetime.datetime(2026, 11, 1, 0, 0, tzinfo=datetime.timezone.utc)
+    >>> as_stored("2026-11-01T06:00:00-05:00", "timestamp")
+    datetime.datetime(2026, 11, 1, 11, 0)
+    >>> as_stored("2026-11-01 00:00", "date")
+    datetime.date(2026, 11, 1)
+    """
+    if kind not in ("timestamp", "timestamptz", "date"):
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    utc = parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    if kind == "timestamptz":
+        return utc
+    if kind == "timestamp":
+        return utc.replace(tzinfo=None)
+    return utc.date() if utc.time() == time() else None
+
+
+def _quoted(node: exp.Expression) -> exp.Expression:
+    """A quoted time cast to a time type (``TIMESTAMP '...'``), as the quoted time;
+    any other node as it is."""
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if (
+        isinstance(node, exp.Cast)
+        and node.to.this in _TIME_CASTS
+        and isinstance(node.this, exp.Literal)
+        and node.this.is_string
+    ):
+        return node.this
+    return node
 
 
 def _literal(node: exp.Expression):
@@ -166,38 +199,46 @@ _FLIP = {exp.LT: exp.GT, exp.LTE: exp.GTE, exp.GT: exp.LT, exp.GTE: exp.LTE,
          exp.EQ: exp.EQ, exp.NEQ: exp.NEQ}  # fmt: skip
 
 
-def _to_iceberg(node: exp.Expression, iso: bool = False) -> BooleanExpression | None:
+def _to_iceberg(
+    node: exp.Expression, types: dict[str, str | None]
+) -> BooleanExpression | None:
     """The PyIceberg expression for ``node``, or None if it can't be pushed down.
-    With ``iso``, string literals that are ISO times with ``Z`` get ``+00:00``."""
+    ``types`` are the columns' types: a time compared with a time column is given
+    as that column stores it (:func:`as_stored`)."""
 
-    def lit(n):
-        value = _literal(n)
-        return _iso(value) if iso and isinstance(value, str) else value
+    def lit(n, column: exp.Column):
+        value = _literal(_quoted(n))
+        if isinstance(value, str):
+            stored = as_stored(value, types.get(column.name))
+            if stored is not None:
+                return stored.isoformat()
+        return value
 
     if isinstance(node, exp.Paren):
-        return _to_iceberg(node.this, iso)
+        return _to_iceberg(node.this, types)
     if isinstance(node, (exp.And, exp.Or)):
-        left, right = _to_iceberg(node.this, iso), _to_iceberg(node.expression, iso)
+        left, right = _to_iceberg(node.this, types), _to_iceberg(node.expression, types)
         if left is None or right is None:
             return None
         return (ice.And if isinstance(node, exp.And) else ice.Or)(left, right)
     if isinstance(node, exp.Not):
-        inner = _to_iceberg(node.this, iso)
+        inner = _to_iceberg(node.this, types)
         return None if inner is None else ice.Not(inner)
     if type(node) in _COMPARE:
         left, right = node.this, node.expression
-        if isinstance(left, exp.Column) and lit(right) is not _NOT:
-            return _COMPARE[type(node)](left.name, lit(right))
-        if isinstance(right, exp.Column) and lit(left) is not _NOT:
-            return _COMPARE[_FLIP[type(node)]](right.name, lit(left))
+        if isinstance(left, exp.Column) and lit(right, left) is not _NOT:
+            return _COMPARE[type(node)](left.name, lit(right, left))
+        if isinstance(right, exp.Column) and lit(left, right) is not _NOT:
+            return _COMPARE[_FLIP[type(node)]](right.name, lit(left, right))
         return None
     if isinstance(node, exp.In) and isinstance(node.this, exp.Column):
-        values = [lit(v) for v in node.expressions]
+        values = [lit(v, node.this) for v in node.expressions]
         if not values or any(v is _NOT for v in values):
             return None
         return ice.In(node.this.name, set(values))
     if isinstance(node, exp.Between) and isinstance(node.this, exp.Column):
-        low, high = lit(node.args["low"]), lit(node.args["high"])
+        low = lit(node.args["low"], node.this)
+        high = lit(node.args["high"], node.this)
         if _NOT in (low, high):
             return None
         name = node.this.name
@@ -222,19 +263,21 @@ def _as_bool(value, node: exp.Expression):
 
 
 def _coerce(value, other):
-    """A string literal compared with a time column, as a time."""
+    """A string literal compared with a time column, as a time the way the column
+    holds it (:func:`as_stored`: without an offset, UTC)."""
     if not isinstance(value, str) or not isinstance(other, (pa.ChunkedArray, pa.Array)):
         return value
     t = other.type
-    try:
-        if pa.types.is_timestamp(t):
-            parsed = datetime.fromisoformat(value)
-            return pa.scalar(parsed, pa.timestamp(t.unit, tz=t.tz))
-        if pa.types.is_date(t):
-            return pa.scalar(date.fromisoformat(value), t)
-    except (ValueError, pa.ArrowInvalid) as exc:
-        raise DataMismatch(f"invalid filter: '{value}' isn't a time ({exc})") from exc
-    return value
+    if pa.types.is_timestamp(t):
+        kind = "timestamptz" if t.tz else "timestamp"
+    elif pa.types.is_date(t):
+        kind = "date"
+    else:
+        return value
+    stored = as_stored(value, kind)
+    if stored is None:
+        raise DataMismatch(f"invalid filter: '{value}' isn't a {kind} (ISO 8601)")
+    return pa.scalar(stored, t)
 
 
 def _pair(node, table):
@@ -354,6 +397,8 @@ def _evaluate(node: exp.Expression, table: pa.Table):
             raise DataMismatch("invalid filter: unknown date_trunc unit")
         return pc.floor_temporal(_eval(node.this, table), unit=unit)
     if kind is exp.Cast:
+        if _quoted(node) is not node:  # TIMESTAMP '...': the time, read as compared
+            return _literal(node.this)
         return pc.cast(_eval(node.this, table), _CASTS[node.to.this])
     if kind in (exp.Case, exp.If):
         return _case(node, table)
