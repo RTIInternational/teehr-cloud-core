@@ -8,6 +8,8 @@ PyIceberg does the table work (catalog calls, Parquet I/O, commits); there is no
 query engine here. Routes depend on :func:`get_tables`, which tests replace.
 """
 
+import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -259,6 +261,8 @@ def catalog_properties(
     return properties
 
 
+log = logging.getLogger("control-plane.tables")
+
 #: DuckDB errors that mean the query doesn't fit the data (not that reading failed).
 QUERY_ERRORS = (
     duckdb.BinderException,
@@ -504,11 +508,14 @@ class PolarisTables:
         table with delete files is read by PyIceberg (which applies them) instead."""
 
         def run() -> ReadResult:
+            started = time.monotonic()
             pushdown = compiled.pushdown if compiled is not None else None
             table, snap, scan = self._scan(
                 token, namespace, name, None, pushdown, snapshot_id, None
             )
+            loaded = time.monotonic()
             tasks = [] if scan is None else list(scan.plan_files())
+            planned = time.monotonic()
             if not tasks:
                 schema = table.schema().as_arrow()
                 fields = [*(schema.field(c) for c in columns), (COUNT, pa.int64())]
@@ -533,7 +540,16 @@ class PolarisTables:
                     p.get("s3.path-style-access") == "true",
                 )
                 source = parquet_source([t.file.file_path for t in tasks])
-                return ReadResult(group_counts(con, source, columns, where), snap)
+                grouped = group_counts(con, source, columns, where)
+                log.info(
+                    "distinct %s.%s %s: %d files, %.1f MB, %d rows -> %d combinations;"
+                    " load %.1fs, plan %.1fs, DuckDB %.1fs", namespace, name,
+                    ",".join(columns), len(tasks),
+                    sum(t.file.file_size_in_bytes for t in tasks) / 1e6,
+                    sum(t.file.record_count for t in tasks), grouped.num_rows,
+                    loaded - started, planned - loaded, time.monotonic() - planned,
+                )  # fmt: skip
+                return ReadResult(grouped, snap)
             finally:
                 con.close()
 
