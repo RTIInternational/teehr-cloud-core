@@ -132,12 +132,15 @@ spec:
           periodSeconds: 10
           timeoutSeconds: 3
           failureThreshold: 3
+        # Per deployment (var.controlPlane.cpuRequest etc.); the defaults suit a
+        # quiet one. Reads run in this pod (/data, distinct: PyIceberg, DuckDB),
+        # so a deployment serving dashboards wants more.
         resources:
           requests:
-            cpu: 50m
-            memory: 256Mi
+            cpu: "${var.controlPlane.cpuRequest || '50m'}"
+            memory: "${var.controlPlane.memoryRequest || '256Mi'}"
           limits:
-            cpu: 500m
+            cpu: "${var.controlPlane.cpuLimit || '500m'}"
             # Idles near 300Mi (pyarrow, PyIceberg, DuckDB loaded); /data reads
             # and writes need room on top (#226).
-            memory: 2Gi
+            memory: "${var.controlPlane.memoryLimit || '2Gi'}"
