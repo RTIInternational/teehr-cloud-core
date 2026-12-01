@@ -1,6 +1,7 @@
-# Local only (control-plane-local-seed in garden.yaml): seed/seed.py, with the seed
-# directory mounted from the control-plane-seed ConfigMap. __IMAGE__ is the
-# control-plane image (it has httpx and pyarrow).
+# Local only (control-plane-local-seed in garden.yaml): seed/seed.py and a seed bundle,
+# streamed into the pod by the action (kubectl exec ... tar) while the `receive` init
+# container waits, so a bundle can be any size (a ConfigMap holds 1 MiB). __IMAGE__ is
+# the control-plane image (it has httpx, pyarrow and pyyaml).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -24,6 +25,27 @@ spec:
         runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: receive
+          image: __IMAGE__
+          imagePullPolicy: IfNotPresent
+          # Until the action has copied the files in (10 minutes at most).
+          command:
+            - sh
+            - -c
+            - for i in $(seq 600); do [ -f /seed/.ready ] && exit 0; sleep 1; done; echo "no seed files arrived" >&2; exit 1
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: seed
+              mountPath: /seed
       containers:
         - name: seed
           image: __IMAGE__
@@ -34,11 +56,13 @@ spec:
               value: http://teehr-control-plane:8000
             - name: TOKEN_URL
               value: http://keycloak-service:8080/realms/teehr/protocol/openid-connect/token
+            - name: SEED_BUNDLE
+              value: /seed/bundle
           resources:
             requests:
               memory: 256Mi
             limits:
-              memory: 512Mi
+              memory: 1Gi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -49,5 +73,5 @@ spec:
               readOnly: true
       volumes:
         - name: seed
-          configMap:
-            name: control-plane-seed
+          emptyDir:
+            sizeLimit: 256Mi

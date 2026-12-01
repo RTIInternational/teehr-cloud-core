@@ -289,18 +289,30 @@ The client is enabled, and has those roles, only in the local environment.
 The login uses the public `teehr-control-plane-docs` Keycloak client, which is
 enabled only in the local environment.
 
-**Seeded data.** Every local deploy seeds (`control-plane-local-seed`, `seed/seed.py`;
-safe to run again):
+**Seeded data.** Every local deploy seeds from a seed bundle
+(`control-plane-local-seed`, `seed/seed.py`; safe to run again): a directory with a
+`bundle.json` listing projects, the datasets to register (the `POST /datasets` body)
+and fill (Parquet or JSON rows), members, and evaluation specs to save and run.
+Datasets are written only while empty, and runs start only for evaluations without
+results. The action streams `seed.py` and the bundle into the job's pod, so a bundle
+can be any size.
+
+A deployment gives its own bundle with the Garden variable `localSeed`, a directory
+relative to `control-plane/` (teehr-hub's: `../../seed/bundle`). Without it, the
+bundle is `seed/bundle`, teehr-core's hydro test fixture:
 
 - `public`: `usgs_gages` (layer), `usgs_inst_streamflow` (observed), `nwm31_short_range`
   and `nwm31_medium_range_mem1` (forecasts, one series table), `usgs_nwm31`
   (crosswalk). Three USGS gages and their NWM 3.1 reaches, a few days in October
-  2026 (teehr-core's hydro test fixture).
+  2026.
 - `demo`: `user` is a writer; evaluations `nwm31_vs_usgs` (by gauge; keeps pairs),
   `nwm31_by_lead_time` (6-hour lead bins), `nwm31_by_state` (the gages' state, a
   location attribute) and `nwm31_skill_vs_persistence` (RMSE skill
   against persistence, with a Diebold-Mariano test), each run once: results in
   `results_<slug>_v<n>`.
+
+A dataset already there is left as it is, even if the bundle declares it otherwise:
+to switch bundles, delete the datasets the new one declares differently first.
 
 ## Develop
 

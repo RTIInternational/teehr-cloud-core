@@ -1,0 +1,41 @@
+[
+ {
+  "location_key": "usgs-01646500",
+  "name": "POTOMAC RIVER NEAR WASH, DC LITTLE FALLS PUMP STA",
+  "geometry": {
+   "type": "Point",
+   "coordinates": [
+    -77.12763889,
+    38.94977778
+   ]
+  },
+  "state_code": "24",
+  "drainage_area_mi2": 11560.0
+ },
+ {
+  "location_key": "usgs-02087500",
+  "name": "NEUSE RIVER NEAR CLAYTON, NC",
+  "geometry": {
+   "type": "Point",
+   "coordinates": [
+    -78.4052778,
+    35.6472222
+   ]
+  },
+  "state_code": "37",
+  "drainage_area_mi2": 1150.0
+ },
+ {
+  "location_key": "usgs-12134500",
+  "name": "SKYKOMISH RIVER NEAR GOLD BAR, WA",
+  "geometry": {
+   "type": "Point",
+   "coordinates": [
+    -121.6667809,
+    47.83732546
+   ]
+  },
+  "state_code": "53",
+  "drainage_area_mi2": 535.0
+ }
+]
