@@ -58,6 +58,7 @@ from src.routes.projects import (
     _errors,
 )
 from src.routes.runs import PlanOut, RunOut, run_out, sync
+from src.schemas import SpecJson
 from src.tables import TableError, TableForbidden, TableMissing, Tables, get_tables
 
 router = APIRouter(prefix="/v1/projects/{name}/evaluations", tags=["evaluations"])
@@ -76,7 +77,7 @@ class VersionOut(BaseModel):
 class EvaluationOut(BaseModel):
     slug: str
     version: int = Field(description="The latest version")
-    spec: dict[str, Any] = Field(description="The latest version's spec, as saved")
+    spec: SpecJson = Field(description="The latest version's spec, as saved")
     versions: list[VersionOut]
     created_by: str
     created_at: datetime
@@ -178,7 +179,7 @@ def save_evaluation(
     name: ProjectName,
     slug: Slug,
     spec: Annotated[
-        dict[str, Any],
+        SpecJson,
         Body(description="An evaluation spec (teehr-shared-eval-spec v1), as JSON"),
     ],
     response: Response,
@@ -253,7 +254,7 @@ def get_evaluation(
 @router.get(
     "/{slug}/versions/{version}",
     operation_id="get_evaluation_version",
-    response_model=dict[str, Any],
+    response_model=SpecJson,
     responses=_errors(401, 404),
 )
 def get_evaluation_version(

@@ -31,7 +31,7 @@ dependencies = [
     # The shared data model, expression allow-list and spec engine (DuckDB: plans
     # and runs evaluations). Pinned to a commit until
     # teehr-core is released (an archive URL: the image has no git).
-    "teehr-core[engine,iceberg] @ https://github.com/RTIInternational/teehr-core/archive/cd2e7503bfc2715855742e2cb116c44d3dcdbeb3.zip",
+    "teehr-core[engine,iceberg] @ https://github.com/RTIInternational/teehr-core/archive/290af0cbf6a9b5c8d72f427d7b55f7fbc412aca8.zip",
 ]
 
 [project.optional-dependencies]

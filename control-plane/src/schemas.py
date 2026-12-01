@@ -16,6 +16,7 @@ from pydantic import (
     Discriminator,
     Field,
     Tag,
+    WithJsonSchema,
     field_validator,
     model_validator,
 )
@@ -547,6 +548,18 @@ class WriteOut(BaseModel):
     @classmethod
     def _snapshot_as_string(cls, value):
         return None if value is None else str(value)
+
+
+#: The OpenAPI component an evaluation spec is described by (teehr-core's schema,
+#: added by ``src.main``).
+SPEC_SCHEMA = "EvaluationSpec"
+#: An evaluation spec, as JSON: kept as given (the API checks it by planning it),
+#: documented as teehr-core's schema so clients can type it.
+SpecJson = Annotated[
+    dict[str, Any],
+    # (In allOf: pydantic resolves a bare $ref beside a description itself.)
+    WithJsonSchema({"allOf": [{"$ref": f"#/components/schemas/{SPEC_SCHEMA}"}]}),
+]
 
 
 class DistinctOut(BaseModel):

@@ -188,3 +188,35 @@ def test_titles_dont_depend_on_the_python_version():
 
     for status, title in ((422, "Unprocessable Content"), (413, "Content Too Large")):
         assert json.loads(problem(status).body)["title"] == title
+
+
+def test_specs_are_described_by_teehr_cores_schema():
+    """Specs in and out are typed by teehr-core's schema, every reference resolves."""
+    schema = app.openapi()
+    components = schema["components"]["schemas"]
+    assert components["EvaluationSpec"]["title"] == "EvaluationSpec"
+    refs = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "$ref":
+                    refs.add(value)
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(schema)
+    assert all(r.split("/")[-1] in components for r in refs)
+    spec_ref = {"allOf": [{"$ref": "#/components/schemas/EvaluationSpec"}]}
+    saved = components["EvaluationOut"]["properties"]["spec"]
+    assert saved["allOf"] == spec_ref["allOf"]
+
+
+def test_a_spec_schema_name_the_api_uses_fails_loudly():
+    from src.main import add_spec_schema
+
+    with pytest.raises(RuntimeError, match="Bootstrap"):
+        add_spec_schema({"components": {"schemas": {"Bootstrap": {}}}})
