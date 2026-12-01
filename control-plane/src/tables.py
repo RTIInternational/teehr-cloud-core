@@ -216,8 +216,11 @@ class Tables(Protocol):
         data: pa.Table,
         mode: WriteMode,
         overwrite_filter: BooleanExpression | None = None,
+        properties: dict[str, str] | None = None,
     ) -> WriteResult:
-        """Commit conformed data as the caller (one snapshot)."""
+        """Commit conformed data as the caller (one snapshot). ``properties``: table
+        properties the write holds (set in the same commit, before the data is
+        written, when the table's differ)."""
 
     def has_snapshot(
         self, token: Token, namespace: str, name: str, snapshot_id: int
@@ -349,17 +352,32 @@ class PolarisTables:
         data: pa.Table,
         mode: WriteMode,
         overwrite_filter: BooleanExpression | None = None,
+        properties: dict[str, str] | None = None,
     ) -> WriteResult:
         try:
             table = self._catalog(token).load_table((namespace, name))
-            if mode == "append":
-                table.append(data)
-            elif mode == "upsert":  # on the table's identifier fields
+            changed = {
+                k: v
+                for k, v in (properties or {}).items()
+                if table.properties.get(k) != v
+            }
+            if mode == "upsert":  # on the table's identifier fields
+                if changed:
+                    raise TableError("upsert can't set table properties")
                 if not wh.key_columns(table):
                     raise TableError("upsert needs a table with key columns")
                 wh.upsert(table, data)
             else:
-                table.overwrite(data, overwrite_filter=overwrite_filter or AlwaysTrue())
+                # One commit: the properties first, so the write uses them.
+                with table.transaction() as tx:
+                    if changed:
+                        tx.set_properties(changed)
+                    if mode == "append":
+                        tx.append(data)
+                    else:
+                        tx.overwrite(
+                            data, overwrite_filter=overwrite_filter or AlwaysTrue()
+                        )
             snapshot = table.current_snapshot()
         except NoSuchTableError as exc:
             raise TableMissing(str(exc)) from exc

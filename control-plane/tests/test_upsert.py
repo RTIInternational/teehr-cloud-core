@@ -97,3 +97,29 @@ def test_upsert_on_a_number_key_reads_only_its_range(tables):
     table = tables._catalog("token").load_table(("p", "ids"))
     got = sorted((r["id"], r["v"]) for r in table.scan().to_arrow().to_pylist())
     assert got == [(1, "a"), (5, "B"), (6, "d"), (9, "c")]
+
+
+def test_a_write_holds_its_properties_in_the_same_commit(tables):
+    """Properties a write asks for are set in its commit, before the data: its files
+    use them (here, row groups of 2 rows)."""
+    import pyarrow.parquet as pq
+
+    data = rows(
+        ("a", 0, 1.0), ("a", 1, 2.0), ("b", 0, 3.0), ("b", 1, 4.0), ("c", 0, 5.0)
+    )
+    before = tables._catalog("token").load_table(("p", "ts"))
+    snapshots = len(before.snapshots())
+    tables.write("token", "p", "ts", data, "append",
+                 properties={"write.parquet.row-group-limit": "2"})  # fmt: skip
+    table = tables._catalog("token").load_table(("p", "ts"))
+    assert table.properties["write.parquet.row-group-limit"] == "2"
+    assert len(table.snapshots()) == snapshots + 1
+    (task,) = table.scan().plan_files()
+    path = task.file.file_path.removeprefix("file://")
+    assert pq.ParquetFile(path).metadata.num_row_groups == 3
+    # Unchanged properties aren't set again; upserts can't set them.
+    tables.write("token", "p", "ts", rows(("d", 0, 6.0)), "append",
+                 properties={"write.parquet.row-group-limit": "2"})  # fmt: skip
+    with pytest.raises(t.TableError):
+        tables.write("token", "p", "ts", rows(("d", 0, 7.0)), "upsert",
+                     properties={"write.parquet.row-group-limit": "3"})  # fmt: skip
