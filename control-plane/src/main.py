@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import ASGIApp, Receive, Scope, Send
+from teehr_core.spec import json_schema as spec_json_schema
 
 from src import errors
 from src.config import Settings, get_settings
@@ -38,6 +39,7 @@ from src.routes import (
     tokens,
     uploads,
 )
+from src.schemas import SPEC_SCHEMA
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s"
@@ -178,6 +180,37 @@ def add_keycloak_login(schema: dict[str, Any], settings: Settings) -> dict[str, 
     return schema
 
 
+def add_spec_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Describe evaluation specs by teehr-core's JSON Schema: :data:`SPEC_SCHEMA` and
+    its definitions, under their own names, in the components.
+
+    A name the API already uses would make one schema stand for two things, so it
+    fails here (and in the contract tests) rather than in a client.
+    """
+    spec = spec_json_schema()
+    defs = spec.pop("$defs", {})
+    components = schema.setdefault("components", {}).setdefault("schemas", {})
+    taken = sorted((set(defs) | {SPEC_SCHEMA}) & set(components))
+    if taken:
+        raise RuntimeError(f"spec schema names already used by the API: {taken}")
+
+    def relink(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {
+                k: (v.replace("#/$defs/", "#/components/schemas/")
+                    if k == "$ref" and isinstance(v, str) else relink(v))
+                for k, v in node.items()
+            }  # fmt: skip
+        if isinstance(node, list):
+            return [relink(v) for v in node]
+        return node
+
+    components[SPEC_SCHEMA] = relink(spec)
+    for name, definition in defs.items():
+        components[name] = relink(definition)
+    return schema
+
+
 def _openapi() -> dict[str, Any]:
     if app.openapi_schema is None:
         schema = get_openapi(
@@ -187,6 +220,7 @@ def _openapi() -> dict[str, Any]:
             routes=app.routes,
         )
         schema = errors.document(schema)
+        schema = add_spec_schema(schema)
         app.openapi_schema = add_keycloak_login(schema, get_settings())
     return app.openapi_schema
 

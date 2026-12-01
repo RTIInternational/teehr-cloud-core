@@ -42,7 +42,7 @@ from src.routes.projects import (
     _authorize,
     _errors,
 )
-from src.schemas import DataPageOut, DistinctOut, LogsOut
+from src.schemas import DataPageOut, DistinctOut, LogsOut, SpecJson
 
 router = APIRouter(prefix="/v1/projects/{name}/runs", tags=["runs"])
 
@@ -104,7 +104,7 @@ class PlanOut(BaseModel):
 def plan_run(
     name: ProjectName,
     spec: Annotated[
-        dict[str, Any],
+        SpecJson,
         Body(description="An evaluation spec (teehr-shared-eval-spec v1), as JSON"),
     ],
     session: SessionDep,
