@@ -326,7 +326,7 @@ def test_a_run_reads_runs_and_writes_its_results(client, lake, jobs, tables):  #
     assert {m for m, _, _ in tables.writes} == {"overwrite"}
     # In small row groups, sorted by the stage's keys (see test_sorted_results).
     assert tables.write_properties["results_e_v1"] == {
-        "write.parquet.row-group-limit": "10000"
+        "write.parquet.row-group-limit": "25000"
     }
     written = tables.written[("flood", "results_e_v1")][-1]
     rows = {r["primary_series_key"]: r for r in written.to_pylist()}
