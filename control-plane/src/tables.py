@@ -269,10 +269,9 @@ QUERY_ERRORS = (
     duckdb.ConversionException,
     duckdb.InvalidInputException,
 )
-#: DuckDB's bounds for one ``distinct``, within the control plane's own (it serves
+#: DuckDB's memory for one ``distinct``, within the control plane's own (it serves
 #: requests on two workers).
 DISTINCT_MEMORY_LIMIT = "512MB"
-DISTINCT_THREADS = 2
 
 
 class PolarisTables:
@@ -287,12 +286,14 @@ class PolarisTables:
             settings.storage_endpoint,
             settings.storage_path_style,
         )
+        self._distinct_threads = settings.distinct_threads
 
     @classmethod
     def at(cls, properties: dict[str, str]) -> "PolarisTables":
         """Tables at a catalog given by its properties (a job's, ADR-0016)."""
         tables = cls.__new__(cls)
         tables._properties = dict(properties)
+        tables._distinct_threads = Settings.distinct_threads
         return tables
 
     def _catalog(self, token: Token) -> Catalog:
@@ -520,7 +521,7 @@ class PolarisTables:
                 schema = table.schema().as_arrow()
                 fields = [*(schema.field(c) for c in columns), (COUNT, pa.int64())]
                 return ReadResult(pa.schema(fields).empty_table(), snap)
-            con = connection(DISTINCT_MEMORY_LIMIT, DISTINCT_THREADS)
+            con = connection(DISTINCT_MEMORY_LIMIT, self._distinct_threads)
             try:
                 if any(t.delete_files for t in tasks):
                     rest = compiled.residual_columns if compiled is not None else ()
