@@ -1617,25 +1617,24 @@ def _read_dataset(
             columns=read_columns,
             row_filter=expression,
             snapshot_id=snapshot_id,
-            limit=None if residual else offset + page + 1,
+            limit=offset + page + 1,
+            keep=compiled.apply if residual else None,
         )
         matched = result.rows
-        if residual:
-            matched = compiled.apply(matched)
-            if selected:
-                matched = matched.select(list(selected))
-        if not count:
-            total = None
-        elif residual:
-            total = matched.num_rows
-        else:
-            total = tables.count(
+        if residual and selected:
+            matched = matched.select(list(selected))
+        total = (
+            tables.count(
                 identity.token,
                 project.name,
                 record.name,
                 expression,
                 result.snapshot_id,
+                keep=compiled.apply if residual else None,
             )
+            if count
+            else None
+        )
 
     rows = _converted(matched.slice(offset, page), factors)
     if place is not None:

@@ -78,13 +78,16 @@ class Snapshots:
         self.current = snapshot
         return snapshot
 
-    def read(self, token, ns, name, *, columns, row_filter, snapshot_id, limit):
+    def read(
+        self, token, ns, name, *, columns, row_filter, snapshot_id, limit, keep=None
+    ):
         self.reads.append(
             {
                 "columns": columns,
                 "filter": row_filter,
                 "snapshot": snapshot_id,
                 "limit": limit,
+                "keep": keep,
             }
         )
         if self.fail_with:
@@ -99,10 +102,13 @@ class Snapshots:
         data = self.by_snapshot[snap]
         if columns:
             data = data.select(list(columns))
+        if keep is not None:
+            data = keep(data)
         return ReadResult(data.slice(0, limit), snap)
 
-    def count(self, token, ns, name, row_filter, snapshot_id):
-        return self.by_snapshot[snapshot_id].num_rows
+    def count(self, token, ns, name, row_filter, snapshot_id, keep=None):
+        data = self.by_snapshot[snapshot_id]
+        return (keep(data) if keep is not None else data).num_rows
 
     def distinct(self, token, ns, name, *, columns, where, compiled, snapshot_id):
         self.reads.append(
@@ -593,6 +599,40 @@ def test_distinct_groups_the_planned_files_in_duckdb(iceberg):
     none = distinct(("series_key", "value"), "series_key = 'zz'")
     assert none.rows.num_rows == 0
     assert none.rows.schema.names == ["series_key", "value", "count_all"]
+
+
+def test_reads_apply_the_rest_as_they_go_and_stop_at_the_limit(iceberg):
+    """The real ``Tables.read`` and ``count`` with a filter the scan can't apply
+    (hour()): it's applied batch by batch, in the scan's order, and a read stops
+    once it has ``limit`` rows rather than reading the table."""
+    from src.expressions import compile_filter
+
+    _, tables = polaris_over(iceberg)
+    compiled = compile_filter(
+        "series_key IN ('a1', 'c2') AND hour(value_time) % 6 = 0", COLS
+    )
+    assert compiled.pushdown is not None and compiled.residual is not None
+
+    def read(limit):
+        return tables.read("token", "p", "fcst", columns=None,
+                           row_filter=compiled.pushdown, snapshot_id=None,
+                           limit=limit, keep=compiled.apply).rows  # fmt: skip
+
+    every = read(None)  # in the scan's order (its files newest first)
+    assert sorted(every["series_key"].to_pylist()) == ["a1"] * 4 + ["c2"] * 4
+    hours = sorted(t.hour for t in every["value_time"].to_pylist())
+    assert hours == [0, 0, 6, 6, 12, 12, 18, 18]
+    assert read(5).to_pylist() == every.slice(0, 5).to_pylist()
+    assert read(100).num_rows == 8
+    count = tables.count("token", "p", "fcst", compiled.pushdown, None,
+                         keep=compiled.apply)  # fmt: skip
+    assert count == 8
+    # Nothing kept: no rows, the columns kept.
+    none = compile_filter("hour(value_time) = 99", COLS)
+    empty = tables.read("token", "p", "fcst", columns=None, row_filter=None,
+                        snapshot_id=None, limit=3, keep=none.apply).rows  # fmt: skip
+    assert empty.num_rows == 0
+    assert empty.schema.names == ["series_key", "value_time", "value"]
 
 
 def test_distinct_filter_that_cant_apply_is_the_callers(iceberg):
