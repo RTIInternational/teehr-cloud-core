@@ -69,6 +69,8 @@ kind: Deploy
 type: exec
 name: control-plane-local-seed
 description: Seed the local control plane from a seed bundle
+# The seed waits for evaluation runs to start (a project runs two jobs at a time).
+timeout: 2400
 dependencies:
   - deploy.teehr-control-plane
   - deploy.keycloak-local-users-bootstrap
@@ -93,5 +95,10 @@ spec:
       export COPYFILE_DISABLE=1 &&
       tar --no-xattrs -cf - -C ./seed seed.py | $K exec -i "$P" -c receive -- tar -xf - -C /seed &&
       tar --no-xattrs -chf - -C "$B" . | $K exec -i "$P" -c receive -- sh -c 'mkdir -p /seed/bundle && tar -xf - -C /seed/bundle && touch /seed/.ready' &&
-      { $K wait --for=condition=Complete job/control-plane-seed --timeout=900s; status=$?;
+      { status=1;
+        for i in $(seq 900); do
+          S=$($K get job control-plane-seed -o jsonpath='{.status.succeeded}/{.status.failed}');
+          [ "$S" = "1/" ] && { status=0; break; }; [ "$S" != "/" ] && break; sleep 2;
+        done;
+        [ "$S" = "/" ] && echo "seed job still running after 30 minutes" >&2;
         $K logs job/control-plane-seed -c seed; exit $status; }

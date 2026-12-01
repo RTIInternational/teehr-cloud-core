@@ -41,6 +41,10 @@ TOKEN_URL = os.environ.get(
 CLIENT_ID = os.environ.get("CLIENT_ID", "jupyterhub")
 CLIENT_SECRET = os.environ.get("CLIENT_SECRET", "local-jupyterhub-client-secret")
 ARROW = "application/vnd.apache.arrow.stream"
+#: How often and how long (seconds) to try starting a run while the project is at
+#: its limit of running jobs.
+RUN_SLOT_POLL = 10
+RUN_SLOT_WAIT = 1200
 
 
 def log(msg: str) -> None:
@@ -181,10 +185,26 @@ def seed_evaluations(api: Api, project: str, paths: list[str]) -> None:
         runs = api.call("GET", f"/projects/{project}/evaluations/{slug}/runs").json()
         going = [r for r in runs if r["status"] in ("queued", "running")]
         if not api.exists(results) and not going:
-            run = api.call(
-                "POST", f"/projects/{project}/evaluations/{slug}/runs"
-            ).json()
+            run = start_run(api, project, slug)
             log(f"  {slug}: started run {run['id']}")
+
+
+def start_run(api: Api, project: str, slug: str) -> dict:
+    """Start a run of ``slug``, waiting while the project has as many jobs running
+    as it may (HTTP 429)."""
+    path = f"/projects/{project}/evaluations/{slug}/runs"
+    waited = 0
+    while True:
+        resp = api.call("POST", path, ok=(200, 201, 202, 429))
+        if resp.status_code != 429:
+            return resp.json()
+        if waited == 0:
+            log(f"  {slug}: waiting for a run slot ({resp.json().get('detail', '')})")
+        time.sleep(RUN_SLOT_POLL)
+        waited += RUN_SLOT_POLL
+        api.sign_in()  # the token may expire while waiting
+        if waited >= RUN_SLOT_WAIT:
+            sys.exit(f"{slug}: no run slot in {project} after {waited}s")
 
 
 def seed_project(api: Api, entry: dict) -> None:
