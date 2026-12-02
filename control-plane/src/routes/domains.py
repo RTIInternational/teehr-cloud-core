@@ -163,13 +163,9 @@ def add_period(
     return _add(session, row, scope, body.name, PeriodOut)
 
 
-#: Metrics TEEHR can't run yet, and why (they need derived datasets, #251).
-UNAVAILABLE = {
-    "mean_absolute_scaled_error": (
-        "its scale comes from a naive_scale field, which needs a derived dataset TEEHR "
-        "can't make yet (teehr-cloud-core#251)"
-    ),
-}
+#: Metrics TEEHR can't run yet, and why (none today: MASE's naive_scale datasets are
+#: built since #251).
+UNAVAILABLE: dict[str, str] = {}
 
 
 @router.get("/metrics", operation_id="list_metrics", responses=_errors(401))
