@@ -182,5 +182,5 @@ def test_metrics_are_listed_with_what_a_spec_needs(client):
     assert metrics["hits"]["required"] == ["threshold"]
     assert metrics["spearman_correlation"]["merges"] is False
     mase = metrics["mean_absolute_scaled_error"]
-    assert mase["available"] is False and "#251" in mase["note"]
+    assert mase["available"] is True and mase["note"] is None
     assert client.get("/v1/domains/metrics").status_code == 401
