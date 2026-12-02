@@ -71,10 +71,12 @@ a row per series and month and a row per series overall:
    month.
 2. For each changed month, scan that partition of the source: only `series_key`, the time
    columns and `member`, through the partition filter. Group by series into month rows.
-3. Recompute the overall rows of the series those months touched, from their month rows.
-4. Replace the changed months' rows and those series' overall rows in **one commit**, recording
-   the source's new state and snapshot (the lineage properties `build_derived` records). A
-   failed refresh leaves the inventory as it was, and the next one picks up the same months.
+3. Keep the other months' rows as they are, and recompute every series' overall row from its
+   month rows.
+4. Replace the inventory in **one commit** (it's tens of MB at most, so rewriting it whole is
+   simpler than deleting rows), recording the source's new state and snapshot (the lineage
+   properties `build_derived` records). A failed refresh leaves the inventory as it was, and the
+   next one picks up the same months.
 
 A month that lost all its rows loses its inventory rows; a series with no rows left loses its
 overall row. Sorting and compaction make their months look changed (ADR-0019), which costs a
@@ -89,9 +91,13 @@ rescan of months that already hold the right answer, never a wrong one.
 
 ### How it's registered
 
-The control plane creates `<dataset>_inventory` with each timeseries dataset, as it creates the
-series table. Existing datasets get theirs from a one-time step: the flow registers any that are
-missing, through the API, before refreshing. An inventory is deleted with its dataset.
+The control plane creates `<dataset>_inventory` with each timeseries dataset in a **system
+project** (whose platform flows refresh it), as it creates the series table; the timeseries'
+metadata names it (`timeseries.inventory`). A tenant project's timeseries gets none: an empty
+inventory nothing refreshes would read as "no data". Existing datasets get theirs from
+`PUT …/datasets/{dataset}/inventory`, which creates it if it's missing (and does nothing
+otherwise); the flow calls it for each timeseries before refreshing. An inventory is deleted with
+its timeseries, and can't be deleted on its own.
 
 ### How it's read
 
@@ -153,4 +159,5 @@ the dataset explorer, from the same tables.
   rows add coverage over time, which it never had. Day rows (which days are missing, for
   completeness checks) would be ~30× the rows; that's a feature of its own if wanted.
 - **Refresh:** every 6 hours, decided 2026-12-02.
-- **Registration:** automatic with each new timeseries dataset, decided 2026-12-02.
+- **Registration:** automatic with each new timeseries dataset (in system projects), decided
+  2026-12-02.
