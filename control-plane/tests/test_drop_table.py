@@ -58,7 +58,7 @@ def test_a_dropped_table_is_gone_and_so_are_its_files(tables):
     tables.drop_table("token", "p", "gone")
 
     assert not tables._catalog("token").table_exists(("p", "gone"))
-    assert not gone.exists()
+    assert not files(gone)
     assert files(kept), "another table's files stay"
     assert (
         tables._catalog("token").load_table(("p", "kept")).scan().to_arrow().num_rows

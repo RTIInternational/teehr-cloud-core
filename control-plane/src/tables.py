@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 import duckdb
 import pyarrow as pa
 import pyarrow.compute as pc
+from pyarrow.fs import FileSelector, FileType
 from pyiceberg.catalog import Catalog, load_catalog
 from pyiceberg.catalog.rest.auth import AuthManager
 from pyiceberg.exceptions import (
@@ -294,9 +295,21 @@ DISTINCT_MEMORY_LIMIT = "512MB"
 _REMOVALS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="drop-files")
 
 
-def _delete_tree(fs, path: str) -> None:
-    """Delete everything under ``path`` (S3: listed, then deleted 1,000 a request)."""
-    fs.delete_dir(path)
+#: Objects deleted at once (each its own request) when dropping a table's files.
+DELETE_THREADS = 8
+
+
+def _delete_tree(fs, path: str) -> int:
+    """Delete the objects under ``path``; how many. Listed under ``path/`` and deleted
+    one by one: a table's vended credentials reach the objects under its location,
+    not the location itself, which ``delete_dir`` looks up first (access denied)."""
+    infos = fs.get_file_info(
+        FileSelector(f"{path}/", recursive=True, allow_not_found=True)
+    )
+    files = [i.path for i in infos if i.type == FileType.File]
+    with ThreadPoolExecutor(max_workers=DELETE_THREADS) as pool:
+        list(pool.map(fs.delete_file, files))
+    return len(files)
 
 
 def files_remover(table: Table) -> Callable[[], None]:
@@ -321,14 +334,12 @@ def files_remover(table: Table) -> Callable[[], None]:
     def remove() -> None:
         started = time.monotonic()
         try:
-            _delete_tree(fs, path)
-        except FileNotFoundError:
-            pass
+            deleted = _delete_tree(fs, path)
         except Exception:  # noqa: BLE001 - see above
             log.exception("couldn't delete the files of dropped table at %s", location)
             return
-        log.info("deleted the files of dropped table at %s (%.1fs)", location,
-                 time.monotonic() - started)  # fmt: skip
+        log.info("deleted the %d files of dropped table at %s (%.1fs)", deleted,
+                 location, time.monotonic() - started)  # fmt: skip
 
     return remove
 
