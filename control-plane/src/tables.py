@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 from urllib.parse import urlparse
@@ -107,6 +108,25 @@ class ReadResult:
     snapshot_id: int | None
 
 
+@dataclass(frozen=True)
+class Coverage:
+    """What a table holds, from its metadata alone (no data file is read).
+
+    From the current snapshot's live data files: their rows, count and size; each
+    timestamp column's first and last value (the files' bounds); and rows per time
+    partition (``2025-03`` by month, ``2025`` by year; none when unpartitioned).
+    Rows are the data files' (the warehouse's writers don't make delete files).
+    """
+
+    snapshot_id: int | None
+    updated_at: datetime | None
+    rows: int
+    files: int
+    bytes: int
+    time_ranges: dict[str, tuple[datetime | None, datetime | None]]
+    partitions: list[tuple[str, int]]
+
+
 #: The caller's access token, or a function that gives a current one. A function is asked on
 #: every catalog request, so a long write's commit doesn't go out with a token that expired
 #: while its files were written (Keycloak's last minutes; #228).
@@ -171,6 +191,9 @@ class Tables(Protocol):
     def current_snapshot(self, token: Token, namespace: str, name: str) -> int | None:
         """The table's current snapshot (None: no data yet), from its metadata, as
         the caller."""
+
+    def coverage(self, token: Token, namespace: str, name: str) -> Coverage:
+        """What the table holds, from its metadata, as the caller (:class:`Coverage`)."""
 
     def distinct(
         self,
@@ -252,6 +275,66 @@ class Tables(Protocol):
 
     def delete_files(self, token: Token, namespace: str, name: str, paths: list[str]):
         """Delete files :meth:`write_file` wrote that won't be committed."""
+
+
+def _partition_label(field: str, value: int | None) -> str | None:
+    """A month or year partition's label (Iceberg names those fields ``<column>_month``
+    / ``<column>_year``, valued in months or years since 1970); None for others."""
+    if value is None:
+        return None
+    transform = field.rpartition("_")[2]
+    if transform == "month":
+        year, month = divmod(value, 12)
+        return f"{1970 + year}-{month + 1:02d}"
+    if transform == "year":
+        return str(1970 + value)
+    return None
+
+
+def _utc(t: datetime | None) -> datetime | None:
+    """Warehouse times are UTC; a ``timestamp`` column's bounds come without a zone."""
+    return t if t is None or t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def table_coverage(table: Table) -> Coverage:
+    """:class:`Coverage` of a loaded table, from its manifests."""
+    current = table.current_snapshot()
+    timestamps = [
+        f.name
+        for f in table.schema().fields
+        if str(f.field_type).startswith("timestamp")
+    ]
+    if current is None:
+        return Coverage(
+            None, None, 0, 0, 0, dict.fromkeys(timestamps, (None, None)), []
+        )
+    files = table.inspect.files(current.snapshot_id).filter(pc.field("content") == 0)
+    counts = files["record_count"].to_pylist()
+    bounds: dict[str, tuple[datetime | None, datetime | None]] = {}
+    metrics = files["readable_metrics"].combine_chunks() if files.num_rows else None
+    for column in timestamps:
+        lows: list[datetime] = []
+        highs: list[datetime] = []
+        if metrics is not None:
+            m = metrics.field(column)
+            lows = [v for v in m.field("lower_bound").to_pylist() if v is not None]
+            highs = [v for v in m.field("upper_bound").to_pylist() if v is not None]
+        bounds[column] = (_utc(min(lows, default=None)), _utc(max(highs, default=None)))
+    by_partition: dict[str, int] = {}
+    for part, rows in zip(files["partition"].to_pylist(), counts, strict=True):
+        fields = list((part or {}).items())
+        label = _partition_label(*fields[0]) if len(fields) == 1 else None
+        if label is not None:
+            by_partition[label] = by_partition.get(label, 0) + rows
+    return Coverage(
+        snapshot_id=current.snapshot_id,
+        updated_at=datetime.fromtimestamp(current.timestamp_ms / 1000, UTC),
+        rows=sum(counts),
+        files=files.num_rows,
+        bytes=sum(files["file_size_in_bytes"].to_pylist()),
+        time_ranges=bounds,
+        partitions=sorted(by_partition.items()),
+    )
 
 
 def catalog_properties(
@@ -654,6 +737,11 @@ class PolarisTables:
             return None if current is None else current.snapshot_id
 
         return self._guard(run)
+
+    def coverage(self, token: Token, namespace: str, name: str) -> Coverage:
+        return self._guard(
+            lambda: table_coverage(self._catalog(token).load_table((namespace, name)))
+        )
 
     def distinct(
         self,

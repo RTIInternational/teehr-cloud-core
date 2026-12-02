@@ -574,6 +574,36 @@ class DistinctOut(BaseModel):
     snapshot_id: int | None = Field(description="The snapshot read")
 
 
+class TimeRangeOut(BaseModel):
+    first: datetime | None = Field(description="The earliest value (null: none)")
+    last: datetime | None = Field(description="The latest value (null: none)")
+
+
+class PartitionRowsOut(BaseModel):
+    partition: str = Field(description="`2025-03` (by month) or `2025` (by year)")
+    rows: int
+
+
+class CoverageOut(BaseModel):
+    """What a dataset's table holds, from its metadata alone (no data is read): quick
+    for any size of table."""
+
+    snapshot_id: int | None = Field(
+        description="The snapshot described (null: no data)"
+    )
+    updated_at: datetime | None = Field(description="When that snapshot was committed")
+    rows: int
+    files: int = Field(description="Data files")
+    bytes: int = Field(description="The data files' total size")
+    time_ranges: dict[str, TimeRangeOut] = Field(
+        description="Each timestamp column's first and last value (e.g. value_time)"
+    )
+    partitions: list[PartitionRowsOut] = Field(
+        description="Rows per time partition, in order (none when the table isn't "
+        "partitioned by time)"
+    )
+
+
 class DataPageOut(BaseModel):
     """A page of rows (JSON). Arrow and Parquet pages carry ``next_cursor`` and
     ``total`` in the ``X-Next-Cursor`` and ``X-Total-Rows`` headers instead."""
