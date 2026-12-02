@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
+from urllib.parse import urlparse
 
 import duckdb
 import pyarrow as pa
@@ -295,46 +296,102 @@ DISTINCT_MEMORY_LIMIT = "512MB"
 _REMOVALS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="drop-files")
 
 
-#: Objects deleted at once (each its own request) when dropping a table's files.
-DELETE_THREADS = 8
+#: Keys per S3 DeleteObjects request (S3's limit).
+DELETE_BATCH = 1000
+S3_SCHEMES = ("s3", "s3a", "s3n")
+
+
+def _s3_client(properties: dict[str, str]):
+    """An S3 client with a table's storage properties (its vended credentials)."""
+    import boto3
+    from botocore.config import Config
+
+    path_style = properties.get("s3.path-style-access") == "true"
+    return boto3.client(
+        "s3",
+        aws_access_key_id=properties.get("s3.access-key-id"),
+        aws_secret_access_key=properties.get("s3.secret-access-key"),
+        aws_session_token=properties.get("s3.session-token"),
+        endpoint_url=properties.get("s3.endpoint"),
+        region_name=properties.get("s3.region") or properties.get("client.region"),
+        config=Config(s3={"addressing_style": "path" if path_style else "auto"}),
+    )
+
+
+def _delete_s3_prefix(client, bucket: str, prefix: str) -> int:
+    """Delete every object under ``prefix`` (ending in ``/``); how many. Listed and
+    deleted DELETE_BATCH at a time: the prefix itself is never looked up (a table's
+    credentials reach the objects under its location, not the location), and no
+    directory markers are made (PyArrow's ``delete_file`` adds one for a parent it
+    empties)."""
+    deleted = 0
+    pages = client.get_paginator("list_objects_v2").paginate(
+        Bucket=bucket, Prefix=prefix, PaginationConfig={"PageSize": DELETE_BATCH}
+    )
+    for page in pages:
+        keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+        if not keys:
+            continue
+        out = client.delete_objects(
+            Bucket=bucket, Delete={"Objects": keys, "Quiet": True}
+        )
+        if out.get("Errors"):
+            first = out["Errors"][0]
+            raise OSError(
+                f"{len(out['Errors'])} of {len(keys)} not deleted, e.g. {first.get('Key')}: "
+                f"{first.get('Code')} {first.get('Message')}"
+            )
+        deleted += len(keys)
+    return deleted
 
 
 def _delete_tree(fs, path: str) -> int:
-    """Delete the objects under ``path``; how many. Listed under ``path/`` and deleted
-    one by one: a table's vended credentials reach the objects under its location,
-    not the location itself, which ``delete_dir`` looks up first (access denied)."""
+    """Delete everything under ``path`` with a PyArrow file system (a local
+    warehouse); how many files."""
     infos = fs.get_file_info(
         FileSelector(f"{path}/", recursive=True, allow_not_found=True)
     )
     files = [i.path for i in infos if i.type == FileType.File]
-    with ThreadPoolExecutor(max_workers=DELETE_THREADS) as pool:
-        list(pool.map(fs.delete_file, files))
+    fs.delete_dir_contents(path, missing_dir_ok=True)
     return len(files)
 
 
 def files_remover(table: Table) -> Callable[[], None]:
     """A function that deletes everything under ``table``'s location (data, metadata,
-    files no snapshot keeps), with the table's file system and credentials as they
-    are now: the vended credentials outlast the table's catalog entry. Logged, not
-    raised: files left behind are no table's, and an orphan sweep can take them."""
+    files no snapshot keeps), with the table's credentials as they are now: the
+    vended credentials outlast the table's catalog entry. Logged, not raised: files
+    left behind are no table's, and an orphan sweep can take them."""
     location = table.metadata.location
-    io = (
-        table.io
-        if isinstance(table.io, PyArrowFileIO)
-        else PyArrowFileIO(table.io.properties)
-    )
-    scheme, netloc, path = PyArrowFileIO.parse_location(location, io.properties)
-    if len([p for p in path.split("/") if p]) < 3:
+    parsed = urlparse(location)
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) < 2 or (parsed.scheme in S3_SCHEMES and not parsed.netloc):
         # A table's location is <warehouse>/<namespace>/<table>: never a bucket's root.
         raise TableError(
             f"won't delete the files at {location}: not a table's location"
         )
-    fs = io.fs_by_scheme(scheme, netloc)
+    properties = dict(table.io.properties)
+    if parsed.scheme in S3_SCHEMES:
+        bucket, prefix = parsed.netloc, "/".join(parts) + "/"
+
+        def delete() -> int:
+            return _delete_s3_prefix(_s3_client(properties), bucket, prefix)
+
+    else:
+        io = (
+            table.io
+            if isinstance(table.io, PyArrowFileIO)
+            else PyArrowFileIO(properties)
+        )
+        scheme, netloc, path = PyArrowFileIO.parse_location(location, io.properties)
+        fs = io.fs_by_scheme(scheme, netloc)
+
+        def delete() -> int:
+            return _delete_tree(fs, path)
 
     def remove() -> None:
         started = time.monotonic()
         try:
-            deleted = _delete_tree(fs, path)
+            deleted = delete()
         except Exception:  # noqa: BLE001 - see above
             log.exception("couldn't delete the files of dropped table at %s", location)
             return

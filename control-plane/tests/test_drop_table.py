@@ -94,3 +94,54 @@ def test_a_shallow_location_is_never_deleted(tables, monkeypatch):
 
     with pytest.raises(t.TableError, match="not a table's location"):
         t.files_remover(Table)
+
+
+def stubbed():
+    import boto3
+    from botocore.stub import Stubber
+
+    client = boto3.client(
+        "s3", region_name="us-east-1", aws_access_key_id="k", aws_secret_access_key="s"
+    )
+    return client, Stubber(client)
+
+
+def test_s3_objects_go_in_batches_under_the_prefix():
+    """Listed under `<table>/` and deleted with DeleteObjects: the location itself is
+    never looked up, and nothing is put (no directory markers)."""
+    client, stub = stubbed()
+    prefix = "platform/results_x_v1/"
+    keys = [f"{prefix}data/{i}.parquet" for i in range(3)] + [
+        f"{prefix}metadata/m.json"
+    ]
+    stub.add_response(
+        "list_objects_v2",
+        {"Contents": [{"Key": k} for k in keys], "IsTruncated": False},
+        {"Bucket": "warehouse", "Prefix": prefix, "MaxKeys": t.DELETE_BATCH},
+    )
+    stub.add_response(
+        "delete_objects",
+        {},
+        {
+            "Bucket": "warehouse",
+            "Delete": {"Objects": [{"Key": k} for k in keys], "Quiet": True},
+        },
+    )
+    with stub:
+        assert t._delete_s3_prefix(client, "warehouse", prefix) == 4
+    stub.assert_no_pending_responses()
+
+
+def test_s3_objects_not_deleted_raise():
+    client, stub = stubbed()
+    prefix = "platform/results_x_v1/"
+    stub.add_response(
+        "list_objects_v2",
+        {"Contents": [{"Key": f"{prefix}a"}], "IsTruncated": False},
+    )
+    stub.add_response(
+        "delete_objects",
+        {"Errors": [{"Key": f"{prefix}a", "Code": "AccessDenied", "Message": "no"}]},
+    )
+    with stub, pytest.raises(OSError, match="1 of 1 not deleted.*AccessDenied"):
+        t._delete_s3_prefix(client, "warehouse", prefix)
