@@ -152,4 +152,5 @@ the dataset explorer, from the same tables.
   `configurations_by_location` (first and last times per location and configuration); the month
   rows add coverage over time, which it never had. Day rows (which days are missing, for
   completeness checks) would be ~30× the rows; that's a feature of its own if wanted.
-- **Open:** the refresh interval (start at 6 h).
+- **Refresh:** every 6 hours, decided 2026-12-02.
+- **Registration:** automatic with each new timeseries dataset, decided 2026-12-02.
