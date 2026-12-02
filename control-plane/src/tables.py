@@ -11,6 +11,7 @@ query engine here. Routes depend on :func:`get_tables`, which tests replace.
 import logging
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
@@ -29,6 +30,8 @@ from pyiceberg.exceptions import (
     UnauthorizedError,
 )
 from pyiceberg.expressions import AlwaysTrue, BooleanExpression, In
+from pyiceberg.io.pyarrow import PyArrowFileIO
+from pyiceberg.table import Table
 from teehr_core import warehouse as wh
 
 # The warehouse rules (layout, conforming rows, writes) are teehr-core's, shared with
@@ -206,7 +209,8 @@ class Tables(Protocol):
         """Which of ``values`` are in the table's ``column``, as the caller."""
 
     def drop_table(self, token: Token, namespace: str, name: str) -> None:
-        """Drop the table and its files, as the caller. A missing table is fine."""
+        """Drop the table and its files, as the caller. A missing table is fine. The
+        files may go after this returns (they're no table's then)."""
 
     def write(
         self,
@@ -284,6 +288,49 @@ QUERY_ERRORS = (
 #: DuckDB's memory for one ``distinct``, within the control plane's own (it serves
 #: requests on two workers).
 DISTINCT_MEMORY_LIMIT = "512MB"
+
+
+#: Deletes dropped tables' files, one table at a time, off the request.
+_REMOVALS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="drop-files")
+
+
+def _delete_tree(fs, path: str) -> None:
+    """Delete everything under ``path`` (S3: listed, then deleted 1,000 a request)."""
+    fs.delete_dir(path)
+
+
+def files_remover(table: Table) -> Callable[[], None]:
+    """A function that deletes everything under ``table``'s location (data, metadata,
+    files no snapshot keeps), with the table's file system and credentials as they
+    are now: the vended credentials outlast the table's catalog entry. Logged, not
+    raised: files left behind are no table's, and an orphan sweep can take them."""
+    location = table.metadata.location
+    io = (
+        table.io
+        if isinstance(table.io, PyArrowFileIO)
+        else PyArrowFileIO(table.io.properties)
+    )
+    scheme, netloc, path = PyArrowFileIO.parse_location(location, io.properties)
+    if len([p for p in path.split("/") if p]) < 3:
+        # A table's location is <warehouse>/<namespace>/<table>: never a bucket's root.
+        raise TableError(
+            f"won't delete the files at {location}: not a table's location"
+        )
+    fs = io.fs_by_scheme(scheme, netloc)
+
+    def remove() -> None:
+        started = time.monotonic()
+        try:
+            _delete_tree(fs, path)
+        except FileNotFoundError:
+            pass
+        except Exception:  # noqa: BLE001 - see above
+            log.exception("couldn't delete the files of dropped table at %s", location)
+            return
+        log.info("deleted the files of dropped table at %s (%.1fs)", location,
+                 time.monotonic() - started)  # fmt: skip
+
+    return remove
 
 
 class PolarisTables:
@@ -642,14 +689,22 @@ class PolarisTables:
         return self._guard(run)
 
     def drop_table(self, token: Token, namespace: str, name: str) -> None:
+        """Drop the catalog's entry without purging (Polaris's purge queues a cleanup
+        task per manifest, which can starve its request threads: #274), then delete
+        the table's files here, in the background, with the storage credentials
+        Polaris vended for the table before it was dropped."""
         try:
-            self._catalog(token).purge_table((namespace, name))
+            catalog = self._catalog(token)
+            table = catalog.load_table((namespace, name))
+            remove = files_remover(table)
+            catalog.drop_table((namespace, name))
         except NoSuchTableError:
             return
         except (ForbiddenError, UnauthorizedError) as exc:
             raise TableForbidden(str(exc)) from exc
         except Exception as exc:
             raise TableError(str(exc)) from exc
+        _REMOVALS.submit(remove)
 
 
 @lru_cache
