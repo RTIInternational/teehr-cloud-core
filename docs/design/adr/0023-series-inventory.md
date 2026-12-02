@@ -148,7 +148,8 @@ the dataset explorer, from the same tables.
 - **Tenant projects:** platform flows can't write them (Polaris), so this covers `public`. A
   tenant inventory would be refreshed by a control-plane job, as runs are; deferred until
   someone needs it.
-- **Open:**
-  - the refresh interval (start at 6 h);
-  - whether the dashboard also wants rows per day, for completeness checks (month rows could
-    carry an expected-count column later).
+- **Granularity:** months, decided 2026-12-02. The overall rows match legacy
+  `configurations_by_location` (first and last times per location and configuration); the month
+  rows add coverage over time, which it never had. Day rows (which days are missing, for
+  completeness checks) would be ~30× the rows; that's a feature of its own if wanted.
+- **Open:** the refresh interval (start at 6 h).
