@@ -11,13 +11,16 @@ query engine here. Routes depend on :func:`get_tables`, which tests replace.
 import logging
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
+from urllib.parse import urlparse
 
 import duckdb
 import pyarrow as pa
 import pyarrow.compute as pc
+from pyarrow.fs import FileSelector, FileType
 from pyiceberg.catalog import Catalog, load_catalog
 from pyiceberg.catalog.rest.auth import AuthManager
 from pyiceberg.exceptions import (
@@ -29,6 +32,8 @@ from pyiceberg.exceptions import (
     UnauthorizedError,
 )
 from pyiceberg.expressions import AlwaysTrue, BooleanExpression, In
+from pyiceberg.io.pyarrow import PyArrowFileIO
+from pyiceberg.table import Table
 from teehr_core import warehouse as wh
 
 # The warehouse rules (layout, conforming rows, writes) are teehr-core's, shared with
@@ -206,7 +211,8 @@ class Tables(Protocol):
         """Which of ``values`` are in the table's ``column``, as the caller."""
 
     def drop_table(self, token: Token, namespace: str, name: str) -> None:
-        """Drop the table and its files, as the caller. A missing table is fine."""
+        """Drop the table and its files, as the caller. A missing table is fine. The
+        files may go after this returns (they're no table's then)."""
 
     def write(
         self,
@@ -284,6 +290,115 @@ QUERY_ERRORS = (
 #: DuckDB's memory for one ``distinct``, within the control plane's own (it serves
 #: requests on two workers).
 DISTINCT_MEMORY_LIMIT = "512MB"
+
+
+#: Deletes dropped tables' files, one table at a time, off the request.
+_REMOVALS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="drop-files")
+
+
+#: Keys per S3 DeleteObjects request (S3's limit).
+DELETE_BATCH = 1000
+S3_SCHEMES = ("s3", "s3a", "s3n")
+
+
+def _s3_client(properties: dict[str, str]):
+    """An S3 client with a table's storage properties (its vended credentials)."""
+    import boto3
+    from botocore.config import Config
+
+    path_style = properties.get("s3.path-style-access") == "true"
+    return boto3.client(
+        "s3",
+        aws_access_key_id=properties.get("s3.access-key-id"),
+        aws_secret_access_key=properties.get("s3.secret-access-key"),
+        aws_session_token=properties.get("s3.session-token"),
+        endpoint_url=properties.get("s3.endpoint"),
+        region_name=properties.get("s3.region") or properties.get("client.region"),
+        config=Config(s3={"addressing_style": "path" if path_style else "auto"}),
+    )
+
+
+def _delete_s3_prefix(client, bucket: str, prefix: str) -> int:
+    """Delete every object under ``prefix`` (ending in ``/``); how many. Listed and
+    deleted DELETE_BATCH at a time: the prefix itself is never looked up (a table's
+    credentials reach the objects under its location, not the location), and no
+    directory markers are made (PyArrow's ``delete_file`` adds one for a parent it
+    empties)."""
+    deleted = 0
+    pages = client.get_paginator("list_objects_v2").paginate(
+        Bucket=bucket, Prefix=prefix, PaginationConfig={"PageSize": DELETE_BATCH}
+    )
+    for page in pages:
+        keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+        if not keys:
+            continue
+        out = client.delete_objects(
+            Bucket=bucket, Delete={"Objects": keys, "Quiet": True}
+        )
+        if out.get("Errors"):
+            first = out["Errors"][0]
+            raise OSError(
+                f"{len(out['Errors'])} of {len(keys)} not deleted, e.g. {first.get('Key')}: "
+                f"{first.get('Code')} {first.get('Message')}"
+            )
+        deleted += len(keys)
+    return deleted
+
+
+def _delete_tree(fs, path: str) -> int:
+    """Delete everything under ``path`` with a PyArrow file system (a local
+    warehouse); how many files."""
+    infos = fs.get_file_info(
+        FileSelector(f"{path}/", recursive=True, allow_not_found=True)
+    )
+    files = [i.path for i in infos if i.type == FileType.File]
+    fs.delete_dir_contents(path, missing_dir_ok=True)
+    return len(files)
+
+
+def files_remover(table: Table) -> Callable[[], None]:
+    """A function that deletes everything under ``table``'s location (data, metadata,
+    files no snapshot keeps), with the table's credentials as they are now: the
+    vended credentials outlast the table's catalog entry. Logged, not raised: files
+    left behind are no table's, and an orphan sweep can take them."""
+    location = table.metadata.location
+    parsed = urlparse(location)
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) < 2 or (parsed.scheme in S3_SCHEMES and not parsed.netloc):
+        # A table's location is <warehouse>/<namespace>/<table>: never a bucket's root.
+        raise TableError(
+            f"won't delete the files at {location}: not a table's location"
+        )
+    properties = dict(table.io.properties)
+    if parsed.scheme in S3_SCHEMES:
+        bucket, prefix = parsed.netloc, "/".join(parts) + "/"
+
+        def delete() -> int:
+            return _delete_s3_prefix(_s3_client(properties), bucket, prefix)
+
+    else:
+        io = (
+            table.io
+            if isinstance(table.io, PyArrowFileIO)
+            else PyArrowFileIO(properties)
+        )
+        scheme, netloc, path = PyArrowFileIO.parse_location(location, io.properties)
+        fs = io.fs_by_scheme(scheme, netloc)
+
+        def delete() -> int:
+            return _delete_tree(fs, path)
+
+    def remove() -> None:
+        started = time.monotonic()
+        try:
+            deleted = delete()
+        except Exception:  # noqa: BLE001 - see above
+            log.exception("couldn't delete the files of dropped table at %s", location)
+            return
+        log.info("deleted the %d files of dropped table at %s (%.1fs)", deleted,
+                 location, time.monotonic() - started)  # fmt: skip
+
+    return remove
 
 
 class PolarisTables:
@@ -642,14 +757,22 @@ class PolarisTables:
         return self._guard(run)
 
     def drop_table(self, token: Token, namespace: str, name: str) -> None:
+        """Drop the catalog's entry without purging (Polaris's purge queues a cleanup
+        task per manifest, which can starve its request threads: #274), then delete
+        the table's files here, in the background, with the storage credentials
+        Polaris vended for the table before it was dropped."""
         try:
-            self._catalog(token).purge_table((namespace, name))
+            catalog = self._catalog(token)
+            table = catalog.load_table((namespace, name))
+            remove = files_remover(table)
+            catalog.drop_table((namespace, name))
         except NoSuchTableError:
             return
         except (ForbiddenError, UnauthorizedError) as exc:
             raise TableForbidden(str(exc)) from exc
         except Exception as exc:
             raise TableError(str(exc)) from exc
+        _REMOVALS.submit(remove)
 
 
 @lru_cache
