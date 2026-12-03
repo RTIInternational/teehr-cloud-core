@@ -1010,6 +1010,33 @@ def test_cancel_a_run(client, lake, jobs):  # noqa: F811
     assert client.delete(f"{EVALUATIONS}/e", headers=ALICE).status_code == 204
 
 
+def test_the_projects_runs_newest_first(client, lake, jobs):  # noqa: F811
+    from tests.test_datasets import BOB
+
+    runs = "/v1/projects/flood/runs"
+    saved(client)
+    saved(client, slug="f")
+    first = client.post(f"{EVALUATIONS}/e/runs", headers=ALICE_NOW).json()
+    client.post(f"/v1/projects/flood/runs/{first['id']}/cancel", headers=ALICE)
+    second = client.post(f"{EVALUATIONS}/f/runs", headers=ALICE_NOW).json()
+    assert client.get(runs, headers=BOB).status_code == 404  # not a member
+    add_member(client, "bob", "read")
+    listed = client.get(runs, headers=BOB).json()
+    assert [(r["id"], r["evaluation"]) for r in listed] == [
+        (second["id"], "f"),
+        (first["id"], "e"),
+    ]
+    queued = client.get(runs, params={"status": ["queued", "running"]}, headers=BOB)
+    assert [r["id"] for r in queued.json()] == [second["id"]]
+    page = client.get(runs, params={"limit": 1}, headers=BOB).json()
+    assert [r["id"] for r in page] == [second["id"]]
+    rest = client.get(
+        runs, params={"before": page[-1]["created_at"]}, headers=BOB
+    ).json()
+    assert [r["id"] for r in rest] == [first["id"]]
+    assert client.get(runs, params={"status": "nope"}, headers=BOB).status_code == 422
+
+
 def test_a_run_writes_its_tables_itself_and_the_control_plane_records_them(
     client, lake, jobs, tables, monkeypatch
 ):  # noqa: F811
