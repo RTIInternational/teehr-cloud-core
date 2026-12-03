@@ -113,9 +113,11 @@ def keycloak(client) -> FakeKeycloak:
 
 @pytest.fixture(autouse=True)
 def _fresh_distinct_answers():
-    """Distinct answers are kept in-process; each test starts without any."""
-    from src.routes.datasets import _DISTINCT_KEPT
+    """Distinct answers and coverage are kept in-process; each test starts without."""
+    from src.routes.datasets import _COVERAGE_KEPT, _DISTINCT_KEPT
 
     _DISTINCT_KEPT.clear()
+    _COVERAGE_KEPT.clear()
     yield
     _DISTINCT_KEPT.clear()
+    _COVERAGE_KEPT.clear()

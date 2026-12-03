@@ -109,6 +109,7 @@ from src.routes.projects import (
 )
 from src.schemas import (
     PROJECT_NAME_PATTERN,
+    CoverageOut,
     CrosswalkCreate,
     DataPageOut,
     DatasetCreate,
@@ -118,6 +119,8 @@ from src.schemas import (
     DerivedCreate,
     DistinctOut,
     LayerCreate,
+    PartitionRowsOut,
+    TimeRangeOut,
     TimeseriesCreate,
     WriteOut,
 )
@@ -1441,6 +1444,73 @@ def _distinct(
     if version is not None:
         _keep_distinct(key, out)
     return out
+
+
+@router.get(
+    "/{dataset}/coverage",
+    operation_id="read_dataset_coverage",
+    response_model=CoverageOut,
+    responses=_errors(401, 403, 404, 502, 503),
+)
+def read_dataset_coverage(
+    name: ProjectName,
+    dataset: DatasetName,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    tables: TablesDep,
+) -> CoverageOut:
+    """What the dataset holds, from its table's metadata (no data is read): rows,
+    files and size, each timestamp column's first and last value, rows per month (or
+    year) partition, and when it last changed. For a catalog of datasets; to list a
+    column's values, use `distinct`."""
+    project, my_role = _authorize_dataset_op(
+        session, name, identity, settings, Role.READ
+    )
+    tables = _require_tables(tables)
+    record = _dataset(session, project, dataset)
+    with _catalog_errors(project, my_role, record.name):
+        snapshot = tables.current_snapshot(identity.token, project.name, record.name)
+        key = (project.name, record.name, snapshot)
+        if snapshot is not None and (kept := _kept_coverage(key)) is not None:
+            return kept
+        found = tables.coverage(identity.token, project.name, record.name)
+    out = CoverageOut(
+        snapshot_id=found.snapshot_id,
+        updated_at=found.updated_at,
+        rows=found.rows,
+        files=found.files,
+        bytes=found.bytes,
+        time_ranges={
+            c: TimeRangeOut(first=lo, last=hi)
+            for c, (lo, hi) in found.time_ranges.items()
+        },
+        partitions=[PartitionRowsOut(partition=p, rows=n) for p, n in found.partitions],
+    )
+    if found.snapshot_id is not None:
+        _keep_coverage((project.name, record.name, found.snapshot_id), out)
+    return out
+
+
+#: Coverage kept, by (project, dataset, snapshot): a snapshot's never changes.
+_COVERAGE_KEPT: OrderedDict[tuple, CoverageOut] = OrderedDict()
+COVERAGE_KEPT_MAX = 512
+
+
+def _kept_coverage(key: tuple) -> CoverageOut | None:
+    with _DISTINCT_LOCK:
+        out = _COVERAGE_KEPT.get(key)
+        if out is not None:
+            _COVERAGE_KEPT.move_to_end(key)
+        return out
+
+
+def _keep_coverage(key: tuple, out: CoverageOut) -> None:
+    with _DISTINCT_LOCK:
+        _COVERAGE_KEPT[key] = out
+        _COVERAGE_KEPT.move_to_end(key)
+        while len(_COVERAGE_KEPT) > COVERAGE_KEPT_MAX:
+            _COVERAGE_KEPT.popitem(last=False)
 
 
 #: Distinct answers kept, by (project, dataset, snapshot or pin, columns, filter).
