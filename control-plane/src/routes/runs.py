@@ -150,6 +150,9 @@ class RunOut(BaseModel):
     )
     error: str | None
     created_by: str
+    created_by_name: str | None = Field(
+        default=None, description="Who started it, by name (username, else email)"
+    )
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
@@ -161,6 +164,7 @@ def run_out(run: Run) -> RunOut:
         id=run.id, evaluation=task.get("evaluation"), version=task.get("version"),
         status=run.status, results_dataset=task.get("results_dataset"),
         result=run.result, error=run.error, created_by=run.created_by,
+        created_by_name=run.created_by_name,
         created_at=run.created_at, started_at=run.started_at,
         finished_at=run.finished_at,
     )  # fmt: skip
