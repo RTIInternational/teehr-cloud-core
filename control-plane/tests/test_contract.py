@@ -51,6 +51,7 @@ OPERATION_IDS = {
     "read_dataset",
     "read_dataset_distinct",
     "read_dataset_coverage",
+    "ensure_inventory",
     "plan_run",
     "save_evaluation",
     "list_evaluations",
