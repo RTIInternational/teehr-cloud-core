@@ -429,6 +429,11 @@ class TimeseriesOut(BaseModel):
     location_layer: str | None = None
     time_partition: TimePartition
     source: str | None = None
+    inventory: str | None = Field(
+        default=None,
+        description="Its series inventory (system projects; ADR-0023): what it holds, "
+        "per series and month",
+    )
 
 
 class LayerOut(BaseModel):
@@ -455,6 +460,12 @@ class DerivedOut(BaseModel):
     unit: str
 
 
+class InventoryOut(BaseModel):
+    """A series inventory's dataset-level metadata (ADR-0023)."""
+
+    timeseries: str = Field(description="The timeseries it describes")
+
+
 class DatasetUpdate(StrictInput):
     description: str | None = Field(default=None, max_length=2000)
 
@@ -465,7 +476,7 @@ class DatasetOut(BaseModel):
     name: str
     kind: str = Field(
         description="table | timeseries | series | layer | crosswalk | climatology "
-        "| percentiles | naive_scale"
+        "| percentiles | naive_scale | inventory"
     )
     description: str | None
     columns: list[DatasetColumn]
@@ -482,6 +493,9 @@ class DatasetOut(BaseModel):
     derived: DerivedOut | None = Field(
         default=None,
         description="For a climatology, percentiles or naive_scale: its metadata",
+    )
+    inventory: InventoryOut | None = Field(
+        default=None, description="For a series inventory: its metadata"
     )
     table: str = Field(
         validation_alias="table_identifier",
@@ -501,7 +515,7 @@ class DatasetOut(BaseModel):
             for name in ("name", "kind", "description", "columns", "key_columns",
                          "table_identifier", "created_by", "created_at")
         }  # fmt: skip
-        if data.kind in ("timeseries", "layer", "crosswalk"):
+        if data.kind in ("timeseries", "layer", "crosswalk", "inventory"):
             out[data.kind] = data.properties or {}
         elif data.kind in ("climatology", "percentiles", "naive_scale"):
             out["derived"] = data.properties or {}

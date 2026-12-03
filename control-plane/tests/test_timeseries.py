@@ -48,6 +48,7 @@ def test_observed_instant_streamflow(client, tables):
         "location_layer": None,
         "time_partition": "month",
         "source": "USGS NWIS",
+        "inventory": None,  # a tenant project: no series inventory (ADR-0023)
     }
     assert names(body["columns"]) == ["series_key", "value_time", "value"]
     assert body["key_columns"] == ["series_key", "value_time"]

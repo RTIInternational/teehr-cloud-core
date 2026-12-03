@@ -45,6 +45,7 @@ from src.config import Settings
 from src.dataset_types import (
     BBOX,
     CROSSWALK,
+    INVENTORY,
     LAYER,
     SERIES,
     TABLE,
@@ -52,6 +53,7 @@ from src.dataset_types import (
     TYPED,
     crosswalk_columns,
     derived_columns,
+    inventory_columns,
     layer_columns,
     series_columns,
     timeseries_columns,
@@ -91,6 +93,7 @@ from src.models import (
     DatasetWrite,
     Period,
     Project,
+    ProjectKind,
     ProjectStatus,
     Role,
     Unit,
@@ -405,6 +408,14 @@ def _create_timeseries(
         )
     series_name = metadata["series_table"]
     new_series = None
+    inventory_name = _inventory_name(project, body.name)
+    if inventory_name is not None:
+        if _exists(session, project, inventory_name):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Dataset '{inventory_name}' already exists",
+            )
+        metadata["inventory"] = inventory_name
     if body.series_table:
         shared = session.scalar(
             select(Dataset).where(
@@ -475,6 +486,17 @@ def _create_timeseries(
         if new_series is not None:  # don't leave an orphan series table
             _drop_quietly(tables, identity, project, series_name)
         raise
+    inventory = None
+    if inventory_name is not None:
+        try:
+            inventory = _new_inventory(
+                tables, identity, project, my_role, body.name, inventory_name
+            )
+        except HTTPException:  # don't leave the timeseries without it
+            _drop_quietly(tables, identity, project, body.name)
+            if new_series is not None:
+                _drop_quietly(tables, identity, project, series_name)
+            raise
     dataset = Dataset(
         project_id=project.id,
         name=body.name,
@@ -486,9 +508,99 @@ def _create_timeseries(
         table_identifier=f"{project.name}.{body.name}",
         created_by=identity.subject,
     )
-    _commit_new(session, *(d for d in (new_series, dataset) if d is not None))
+    _commit_new(
+        session, *(d for d in (new_series, dataset, inventory) if d is not None)
+    )
     session.refresh(dataset)
     return DatasetOut.model_validate(dataset)
+
+
+def _inventory_name(project: Project, timeseries: str) -> str | None:
+    """A timeseries' inventory: in system projects, whose platform flows refresh them
+    (ADR-0023); None elsewhere."""
+    if project.kind != ProjectKind.SYSTEM:
+        return None
+    return f"{timeseries}_inventory"
+
+
+def _new_inventory(
+    tables: Tables,
+    identity: Identity,
+    project: Project,
+    my_role: Role | None,
+    timeseries: str,
+    name: str,
+) -> Dataset:
+    """Create a timeseries' inventory table (empty until refreshed); its record, uncommitted."""
+    columns, key = inventory_columns()
+    _create_table(
+        tables, identity, project, my_role, name, columns, key,
+        Layout(
+            sort=("series_key", "month"),
+            properties={"teehr.type": INVENTORY, "teehr.timeseries": timeseries},
+        ),
+    )  # fmt: skip
+    return Dataset(
+        project_id=project.id,
+        name=name,
+        kind=INVENTORY,
+        description=f"Series inventory of {timeseries}: rows and times per series and month",
+        columns=columns,
+        key_columns=key,
+        properties={"timeseries": timeseries},
+        table_identifier=f"{project.name}.{name}",
+        created_by=identity.subject,
+    )
+
+
+@router.put(
+    "/{dataset}/inventory",
+    operation_id="ensure_inventory",
+    responses=_errors(401, 403, 404, 409, 502, 503),
+)
+def ensure_inventory(
+    name: ProjectName,
+    dataset: DatasetName,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    tables: TablesDep,
+) -> DatasetOut:
+    """Make sure a timeseries has its series inventory (ADR-0023), creating it if it
+    hasn't: for timeseries registered before inventories were. Returns the inventory,
+    empty until the platform's refresh fills it. System projects only."""
+    project, my_role = _authorize_dataset_op(
+        session, name, identity, settings, Role.WRITE
+    )
+    tables = _require_tables(tables)
+    record = _dataset(session, project, dataset)
+    if record.kind != TIMESERIES:
+        raise _unprocessable(f"'{record.name}' isn't a timeseries")
+    inventory_name = _inventory_name(project, record.name)
+    if inventory_name is None:
+        raise _unprocessable("series inventories are kept in system projects only")
+    existing = session.scalar(
+        select(Dataset).where(
+            Dataset.project_id == project.id, Dataset.name == inventory_name
+        )
+    )
+    if existing is not None:
+        if existing.kind != INVENTORY:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"'{inventory_name}' exists and isn't an inventory",
+            )
+        inventory = existing
+    else:
+        inventory = _new_inventory(
+            tables, identity, project, my_role, record.name, inventory_name
+        )
+        _commit_new(session, inventory)
+    if (record.properties or {}).get("inventory") != inventory_name:
+        record.properties = {**(record.properties or {}), "inventory": inventory_name}
+        session.commit()
+    session.refresh(inventory)
+    return DatasetOut.model_validate(inventory)
 
 
 def _layer(session: Session, project: Project, ref: str):
@@ -715,8 +827,28 @@ def delete_dataset(
                 f"{', '.join(sorted(users[record.name]))}; delete those first"
             ),
         )
+    if record.kind == INVENTORY:
+        owner = (record.properties or {}).get("timeseries")
+        if owner and _exists(session, project, owner):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"'{record.name}' is the inventory of '{owner}' and is deleted "
+                    "with it"
+                ),
+            )
     doomed = [record]
     if record.kind == TIMESERIES:
+        inventory_name = (record.properties or {}).get("inventory")
+        inventory = inventory_name and session.scalar(
+            select(Dataset).where(
+                Dataset.project_id == project.id,
+                Dataset.name == inventory_name,
+                Dataset.kind == INVENTORY,
+            )
+        )
+        if inventory:
+            doomed.append(inventory)
         series_name = (record.properties or {}).get("series_table")
         if users.get(series_name) == {record.name}:
             series = session.scalar(
