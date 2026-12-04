@@ -67,6 +67,9 @@ class ProjectOut(BaseModel):
         default=None, description="The project's storage prefix"
     )
     created_by: str
+    created_by_name: str | None = Field(
+        default=None, description="Who created it, by name (username, else email)"
+    )
     created_at: datetime
     my_role: Role | None = Field(
         default=None,
@@ -98,6 +101,9 @@ class MemberOut(BaseModel):
     username: str | None
     role: Role
     added_by: str
+    added_by_name: str | None = Field(
+        default=None, description="Who added them, by name (username, else email)"
+    )
     added_at: datetime
 
 
@@ -502,6 +508,9 @@ class DatasetOut(BaseModel):
         description="The Iceberg table: <project namespace>.<dataset name>",
     )
     created_by: str | None
+    created_by_name: str | None = Field(
+        default=None, description="Who registered it, by name (username, else email)"
+    )
     created_at: datetime
 
     @model_validator(mode="before")
@@ -556,6 +565,9 @@ class WriteOut(BaseModel):
         description="The Iceberg snapshot this write produced (a string: 64-bit id)"
     )
     written_by: str
+    written_by_name: str | None = Field(
+        default=None, description="Who wrote it, by name (username, else email)"
+    )
     written_at: datetime
 
     @field_validator("snapshot_id", mode="before")
@@ -808,6 +820,9 @@ class UploadOut(BaseModel):
     problems: list[str] | None
     error: str | None
     created_by: str
+    created_by_name: str | None = Field(
+        default=None, description="Who uploaded it, by name (username, else email)"
+    )
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None

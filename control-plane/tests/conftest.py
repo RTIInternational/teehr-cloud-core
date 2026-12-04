@@ -10,6 +10,7 @@ from alembic.config import Config
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
+from src import people
 from src.auth import TokenVerifier, get_verifier
 from src.config import Settings, get_settings
 from src.db import get_engine, make_engine
@@ -35,16 +36,20 @@ def make_token(
     azp: str | None = None,
     expires_in: int = 300,
     key=_KEY,
+    username: str | None = None,
+    email: str | None = None,
 ) -> str:
     now = int(time.time())
     claims = {
         "sub": sub,
-        "preferred_username": sub,
+        "preferred_username": username or sub,
         "iss": issuer,
         "iat": now,
         "exp": now + expires_in,
         "realm_access": {"roles": list(roles)},
     }
+    if email is not None:
+        claims["email"] = email
     if aud is not None:
         claims["aud"] = aud
     if azp is not None:
@@ -67,6 +72,7 @@ def alembic_config(url: str) -> Config:
 def db_url(tmp_path) -> str:
     url = f"sqlite:///{tmp_path / 'cp.db'}"
     command.upgrade(alembic_config(url), "head")
+    people.forget()  # a new database: record callers in it again
     return url
 
 

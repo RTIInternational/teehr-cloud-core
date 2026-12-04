@@ -740,6 +740,18 @@
             ],
             "title": "Created By"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who registered it, by name (username, else email)",
+            "title": "Created By Name"
+          },
           "crosswalk": {
             "anyOf": [
               {
@@ -1090,6 +1102,18 @@
             "title": "Created By",
             "type": "string"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who saved it, by name (username, else email)",
+            "title": "Created By Name"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -1247,6 +1271,18 @@
           "created_by": {
             "title": "Created By",
             "type": "string"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who saved it, by name (username, else email)",
+            "title": "Created By Name"
           },
           "slug": {
             "title": "Slug",
@@ -2401,6 +2437,18 @@
           "added_by": {
             "title": "Added By",
             "type": "string"
+          },
+          "added_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who added them, by name (username, else email)",
+            "title": "Added By Name"
           },
           "role": {
             "$ref": "#/components/schemas/Role"
@@ -3570,6 +3618,18 @@
             "title": "Created By",
             "type": "string"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who created it, by name (username, else email)",
+            "title": "Created By Name"
+          },
           "description": {
             "anyOf": [
               {
@@ -3767,6 +3827,18 @@
             "title": "Created By",
             "type": "string"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who started it, by name (username, else email)",
+            "title": "Created By Name"
+          },
           "error": {
             "anyOf": [
               {
@@ -3919,6 +3991,18 @@
           "created_by": {
             "title": "Created By",
             "type": "string"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who saved it, by name (username, else email)",
+            "title": "Created By Name"
           },
           "plan": {
             "$ref": "#/components/schemas/PlanOut"
@@ -5022,6 +5106,18 @@
             "title": "Created By",
             "type": "string"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who uploaded it, by name (username, else email)",
+            "title": "Created By Name"
+          },
           "dataset": {
             "anyOf": [
               {
@@ -5412,6 +5508,18 @@
             "title": "Created By",
             "type": "string"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who saved it, by name (username, else email)",
+            "title": "Created By Name"
+          },
           "version": {
             "title": "Version",
             "type": "integer"
@@ -5562,6 +5670,18 @@
           "written_by": {
             "title": "Written By",
             "type": "string"
+          },
+          "written_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who wrote it, by name (username, else email)",
+            "title": "Written By Name"
           }
         },
         "required": [
