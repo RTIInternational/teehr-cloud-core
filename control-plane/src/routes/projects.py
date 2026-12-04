@@ -4,8 +4,10 @@ Access rules:
 - Any signed-in user may create a project and becomes its admin.
 - Reading a project needs membership; changing it needs the admin role.
 - Platform admins (``CONTROL_PLANE_ADMIN_ROLES``) may act on every project.
-- Platform viewers (``CONTROL_PLANE_VIEWER_ROLES``) may see every project and its
-  members, and change none of them. This is project metadata only, not data.
+- Platform viewers (``CONTROL_PLANE_VIEWER_ROLES``) may see every project, its
+  members and its dataset list, and change none of them. That's metadata only:
+  not a project's data, evaluations, runs or uploads (routes opt in with
+  ``metadata=True``).
 - A non-member gets 404, not 403, so project names can't be probed.
 - A project always keeps at least one admin.
 - The system projects (``public``, ``platform``) are readable by everyone, managed
@@ -137,8 +139,14 @@ def _authorize(
     identity: Identity,
     settings: Settings,
     min_role: Role,
+    *,
+    metadata: bool = False,
 ) -> tuple[Project, Role | None]:
-    """Load a project the caller may act on with at least ``min_role``."""
+    """Load a project the caller may act on with at least ``min_role``.
+
+    ``metadata``: the route only describes the project (no data, specs, runs or
+    uploads), so a platform viewer may read it too.
+    """
     project = session.scalar(select(Project).where(Project.name == name))
     if project is None:
         raise _not_found()
@@ -146,15 +154,14 @@ def _authorize(
     my_role = member.role if member else None
     if identity.has_any_role(settings.admin_roles):
         return project, my_role
-    if my_role is None and (
-        project.kind == ProjectKind.SYSTEM or _is_viewer(identity, settings)
-    ):
+    if my_role is None:
+        system = project.kind == ProjectKind.SYSTEM
+        if not (system or _is_viewer(identity, settings)):
+            raise _not_found()
         # Every signed-in user can read a system project; a platform viewer can
-        # read every project. Neither can change it.
-        if min_role == Role.READ:
+        # read every project's metadata. Neither can change anything.
+        if min_role == Role.READ and (system or metadata):
             return project, None
-    elif my_role is None:
-        raise _not_found()
     if my_role is None or my_role.rank < min_role.rank:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -280,7 +287,9 @@ def list_projects(
 def get_project(
     name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ) -> ProjectOut:
-    project, my_role = _authorize(session, name, identity, settings, Role.READ)
+    project, my_role = _authorize(
+        session, name, identity, settings, Role.READ, metadata=True
+    )
     return _project_out(project, my_role)
 
 
@@ -365,7 +374,7 @@ def delete_project(
 def list_members(
     name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ) -> list[MemberOut]:
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = _authorize(session, name, identity, settings, Role.READ, metadata=True)
     members = session.scalars(
         select(Membership)
         .where(Membership.project_id == project.id)
