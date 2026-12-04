@@ -14,6 +14,7 @@ left running for good.
 Routes depend on :func:`get_kube`, which tests replace.
 """
 
+from collections.abc import Generator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -28,6 +29,25 @@ _SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 
 class KubeError(Exception):
     """The Kubernetes API refused or failed."""
+
+
+class TokenFileAuth(httpx.Auth):
+    """Bearer auth from a token file, read for every request.
+
+    The pod's service-account token is short-lived (an hour); the kubelet rewrites
+    the file before it expires. A token read once at startup is refused once it
+    expires, so read the file each time (a small local read).
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def auth_flow(
+        self, request: httpx.Request
+    ) -> Generator[httpx.Request, httpx.Response, None]:
+        token = self.path.read_text().strip()
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
 
 
 class Kube(Protocol):
@@ -159,11 +179,10 @@ class InClusterKube:
 
         host = os.environ["KUBERNETES_SERVICE_HOST"]
         port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
-        token = (_SERVICE_ACCOUNT / "token").read_text().strip()
         self.namespace = namespace
         self._client = httpx.Client(
             base_url=f"https://{host}:{port}",
-            headers={"Authorization": f"Bearer {token}"},
+            auth=TokenFileAuth(_SERVICE_ACCOUNT / "token"),
             verify=str(_SERVICE_ACCOUNT / "ca.crt"),
             timeout=30,
         )
