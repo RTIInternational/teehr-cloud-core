@@ -59,6 +59,7 @@ OPERATION_IDS = {
     "get_evaluation_version",
     "delete_evaluation",
     "start_run",
+    "list_project_runs",
     "list_runs",
     "get_run",
     "cancel_run",

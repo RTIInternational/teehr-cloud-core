@@ -1,5 +1,6 @@
 """Evaluation runs (Phase 5).
 
+``GET /v1/projects/{name}/runs`` lists the project's runs, newest first.
 ``POST /v1/projects/{name}/runs/plan`` checks an evaluation spec against the
 project's datasets (and ``public.<name>`` ones) and says what a run will do, or
 everything that stops it, as 422 ``errors``; nothing runs. Runs of a saved
@@ -16,6 +17,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from teehr_core.metrics.units import result_factors
 from teehr_core.model.units import Conversion
@@ -31,7 +33,7 @@ from src.geometry import GEOJSON
 from src.jobs import ACTIVE as ACTIVE_JOBS
 from src.jobs import cancel, reconcile
 from src.kube import Kube, KubeError, get_kube
-from src.models import EvaluationVersion, Job, Project, Role, Run
+from src.models import EvaluationVersion, Job, JobStatus, Project, Role, Run
 from src.places import placer
 from src.routes.datasets import TablesDep, _distinct, _read_dataset, _require_tables
 from src.routes.projects import (
@@ -174,6 +176,45 @@ def sync(session: Session, kube: Kube | None, run: Run) -> None:
         run.started_at = run.started_at or job.started_at
         run.finished_at = job.finished_at
         session.commit()
+
+
+@router.get(
+    "",
+    operation_id="list_project_runs",
+    response_model=list[RunOut],
+    responses=_errors(401, 404),
+)
+def list_project_runs(
+    name: ProjectName,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    kube: Annotated[Kube | None, Depends(get_kube)],
+    status_: Annotated[
+        list[JobStatus] | None,
+        Query(alias="status", description="Only runs in these states (repeatable)"),
+    ] = None,
+    before: Annotated[
+        datetime | None,
+        Query(
+            description="Only runs started before this (the last one's created_at: "
+            "the next page)"
+        ),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=500, description="Runs per page")] = 50,
+):
+    """The project's runs of every evaluation, newest first. Needs the read role."""
+    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    query = select(Run).where(Run.project_id == project.id)
+    if status_:
+        query = query.where(Run.status.in_([s.value for s in status_]))
+    if before is not None:
+        query = query.where(Run.created_at < before)
+    runs = session.scalars(query.order_by(Run.created_at.desc()).limit(limit)).all()
+    for run in runs:
+        if run.status in ACTIVE_JOBS:  # finished runs don't change
+            sync(session, kube, run)
+    return [run_out(r) for r in runs]
 
 
 @router.get(
