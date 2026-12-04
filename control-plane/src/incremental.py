@@ -63,6 +63,29 @@ def _full(why: str) -> dict[str, Any]:
     return {"mode": "full", "why": why}
 
 
+# Dataset properties that describe a dataset but never change what a run computes
+# (a timeseries' link to its series inventory). Any other change makes a run full.
+DESCRIPTIVE_PROPERTIES = frozenset({"inventory"})
+
+
+def bearing(datasets: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A manifest's datasets without their descriptive properties: what two runs'
+    datasets must share for the later one to build on the earlier one's state."""
+    if datasets is None:
+        return None
+    return {
+        name: {
+            **entry,
+            "properties": {
+                k: v
+                for k, v in (entry.get("properties") or {}).items()
+                if k not in DESCRIPTIVE_PROPERTIES
+            },
+        }
+        for name, entry in datasets.items()
+    }
+
+
 def _previous(session: Session, version: EvaluationVersion) -> Run | None:
     """The version's latest run that kept state."""
     for run in session.scalars(
@@ -109,9 +132,8 @@ def decide(
     previous = _previous(session, version)
     if previous is None:
         return _full("no earlier run kept state")
-    if (previous.task or {}).get("manifest", {}).get("datasets") != manifest[
-        "datasets"
-    ]:
+    before_datasets = (previous.task or {}).get("manifest", {}).get("datasets")
+    if bearing(before_datasets) != bearing(manifest["datasets"]):
         return _full("the datasets it reads changed")
     before = previous.result or {}
     skill = spec.aggregate[0].skill
