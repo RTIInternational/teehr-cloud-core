@@ -650,6 +650,31 @@ def test_a_rerun_recomputes_only_the_changed_months(client, lake, jobs, tables):
     assert (third["mode"], third["months"]) == ("incremental", [])
 
 
+def _set_property(name, key, value):
+    from src.models import Dataset
+
+    with db() as session:
+        record = session.query(Dataset).filter_by(name=name).one()
+        record.properties = {**(record.properties or {}), key: value}
+        session.commit()
+
+
+def test_an_inventory_link_doesnt_make_a_run_full(client, lake, jobs, tables):  # noqa: F811
+    kube, _ = jobs
+    body = spec()
+    body["aggregate"][0]["metrics"] = ["count", "rmse"]
+    saved(client, body)
+    run_once(client, kube)
+
+    _set_property("usgs_obs", "inventory", "usgs_obs_inventory")
+    again = run_once(client, kube)
+    assert again["mode"] == "incremental", again.get("why")
+
+    _set_property("usgs_obs", "something_new", "x")
+    full = run_once(client, kube)
+    assert (full["mode"], full["why"]) == ("full", "the datasets it reads changed")
+
+
 def test_full_runs_when_asked_or_when_more_than_months_changed(client, lake, jobs):  # noqa: F811
     kube, _ = jobs
     body = spec()
