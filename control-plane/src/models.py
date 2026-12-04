@@ -20,7 +20,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, foreign, mapped_column, relationship
 
 from src.db import SCHEMA, Base
 
@@ -60,6 +60,30 @@ def _enum(enum_cls: type[StrEnum]) -> Enum:
 
 def _fk(table: str) -> ForeignKey:
     return ForeignKey(f"{SCHEMA}.{table}.id", ondelete="CASCADE")
+
+
+class User(Base):
+    """Who a Keycloak subject is, to show people by name: learned from their tokens as
+    they use the API (and, for earlier users, from memberships and personal tokens).
+    The tables keep subjects (``created_by`` and the like); this only names them."""
+
+    __tablename__ = "users"
+
+    subject: Mapped[str] = mapped_column(String(255), primary_key=True)
+    username: Mapped[str | None] = mapped_column(String(255))
+    email: Mapped[str | None] = mapped_column(String(255))
+    seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+
+
+def display_name(user: User | None, subject: str | None) -> str | None:
+    """A person's name to show: their username, else email, else the subject."""
+    if user is not None and (user.username or user.email):
+        return user.username or user.email
+    return subject
 
 
 class Project(Base):
@@ -497,3 +521,37 @@ class RunShard(Base):
     outputs: Mapped[dict | None] = mapped_column(JSON)
     error: Mapped[str | None] = mapped_column(Text)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+def _named(cls: type, column: str) -> None:
+    """Give ``cls.<column>`` (a subject) ``<column>_name``: the person's name to show,
+    from :class:`User` (loaded with the rows, one query per load)."""
+    user = f"{column}_user"
+    setattr(
+        cls,
+        user,
+        relationship(
+            User,
+            primaryjoin=lambda: foreign(getattr(cls, column)) == User.subject,
+            viewonly=True,
+            lazy="selectin",
+        ),
+    )
+    setattr(
+        cls,
+        f"{column}_name",
+        property(lambda self: display_name(getattr(self, user), getattr(self, column))),
+    )
+
+
+for _cls, _column in [
+    (Project, "created_by"),
+    (Membership, "added_by"),
+    (Dataset, "created_by"),
+    (DatasetWrite, "written_by"),
+    (Upload, "created_by"),
+    (Evaluation, "created_by"),
+    (EvaluationVersion, "created_by"),
+    (Run, "created_by"),
+]:
+    _named(_cls, _column)

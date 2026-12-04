@@ -74,7 +74,6 @@ data:
           "groups": [
             "/basic-user",
             "/teehr-read-write",
-            "/control-plane-viewers",
             "/icechunk-read-only",
             "/jupyter-user"
           ]

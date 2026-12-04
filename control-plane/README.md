@@ -56,10 +56,12 @@ setting loses the access.
   edit, re-provision or delete any project and its members. Keep it to very few
   people.
 - `control-plane-viewer` (group `control-plane-viewers`,
-  `CONTROL_PLANE_VIEWER_ROLES`): see every project and its members, change nothing.
-  Project metadata only: it gives no access to a project's data.
+  `CONTROL_PLANE_VIEWER_ROLES`): see every project, its members and its dataset
+  list, change nothing. Project metadata only: no data, evaluations, runs or
+  uploads.
 
-On KinD, `admin` is a control-plane admin and `poweruser` a viewer. The full access
+On KinD, `admin` is a control-plane admin; no local user is a viewer (add one to the
+`control-plane-viewers` group to try it). The full access
 review is #167.
 
 ## Membership is data access

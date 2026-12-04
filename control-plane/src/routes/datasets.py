@@ -745,7 +745,7 @@ def _drop_quietly(tables: Tables, identity: Identity, project: Project, name: st
 def list_datasets(
     name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ) -> list[DatasetOut]:
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = _authorize(session, name, identity, settings, Role.READ, metadata=True)
     rows = session.scalars(
         select(Dataset).where(Dataset.project_id == project.id).order_by(Dataset.name)
     )
@@ -760,7 +760,7 @@ def get_dataset(
     identity: IdentityDep,
     settings: SettingsDep,
 ) -> DatasetOut:
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = _authorize(session, name, identity, settings, Role.READ, metadata=True)
     return DatasetOut.model_validate(_dataset(session, project, dataset))
 
 

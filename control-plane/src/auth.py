@@ -22,7 +22,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from src import personal_tokens, sessions
+from src import people, personal_tokens, sessions
 from src.config import get_settings
 from src.db import get_session
 from src.delegation import (
@@ -39,6 +39,7 @@ class Identity:
     subject: str
     username: str | None
     roles: frozenset[str]
+    email: str | None = None
     # The verified bearer token, so the API can act as the caller toward Polaris.
     token: str = field(default="", repr=False, compare=False)
     # Set when the caller used a personal token: its id and its session, which
@@ -110,6 +111,7 @@ class TokenVerifier:
         return Identity(
             subject=claims["sub"],
             username=claims.get("preferred_username"),
+            email=claims.get("email"),
             roles=frozenset(str(r) for r in roles),
             token=token,
         )
@@ -151,7 +153,9 @@ def get_identity(
         raise _unauthorized("Not authenticated")
     secret = credentials.credentials
     if not secret.startswith(personal_tokens.PREFIX):
-        return verifier.verify(secret)
+        identity = verifier.verify(secret)
+        people.seen(db, identity.subject, identity.username, identity.email)
+        return identity
     token = personal_tokens.by_secret(db, secret)
     if token is None:
         raise _unauthorized("Unknown, revoked or expired personal token")
@@ -178,6 +182,8 @@ def get_identity(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, f"This token isn't for project '{project}'"
         )
-    return dataclasses.replace(
+    identity = dataclasses.replace(
         verifier.verify(access), personal_token_id=token.id, session_id=token.session_id
     )
+    people.seen(db, identity.subject, identity.username, identity.email)
+    return identity

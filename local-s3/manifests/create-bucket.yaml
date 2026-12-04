@@ -27,6 +27,10 @@ spec:
                 echo "created bucket $bucket"
               fi
             done
+            # Browsers PUT files to presigned upload URLs from the frontend's origin.
+            # A presigned URL carries its own signature, so any origin may use one.
+            $S3 put-bucket-cors --bucket uploads --cors-configuration '{"CORSRules": [{"AllowedOrigins": ["*"], "AllowedMethods": ["PUT", "GET", "HEAD"], "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3600}]}'
+            echo "set CORS on uploads"
         env:
         - name: S3_ENDPOINT
           value: http://local-s3:9000

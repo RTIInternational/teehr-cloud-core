@@ -1,5 +1,5 @@
-"""Platform-wide roles: viewers see everything and change nothing; system-project
-grants follow the configuration exactly."""
+"""Platform-wide roles: viewers see every project's metadata and change nothing;
+system-project grants follow the configuration exactly."""
 
 import dataclasses
 
@@ -63,6 +63,33 @@ def test_viewer_changes_nothing(viewer_client, method, path, body):
         viewer_client.get("/v1/projects/flood", headers=ALICE).json()["description"]
         is None
     )
+
+
+def test_viewer_sees_the_dataset_list(viewer_client):
+    viewer = _auth("vera", VIEWER_ROLE)
+    resp = viewer_client.get("/v1/projects/flood/datasets", headers=viewer)
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1/projects/flood/datasets/obs/data",
+        "/v1/projects/flood/datasets/obs/distinct?columns=location_id",
+        "/v1/projects/flood/datasets/obs/coverage",
+        "/v1/projects/flood/datasets/obs/writes",
+        "/v1/projects/flood/evaluations",
+        "/v1/projects/flood/evaluations/e",
+        "/v1/projects/flood/runs",
+        "/v1/projects/flood/runs/00000000-0000-0000-0000-000000000000",
+        "/v1/projects/flood/uploads",
+        "/v1/domains/units?project=flood",
+    ],
+)
+def test_viewer_reads_no_data_evaluations_runs_or_uploads(viewer_client, path):
+    resp = viewer_client.get(path, headers=_auth("vera", VIEWER_ROLE))
+    assert resp.status_code == 403, resp.text
 
 
 def test_without_the_viewer_role_a_non_member_still_gets_404(viewer_client):

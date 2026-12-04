@@ -71,6 +71,9 @@ Slug = Annotated[str, Path(pattern=SLUG_PATTERN, description="The evaluation's n
 class VersionOut(BaseModel):
     version: int
     created_by: str
+    created_by_name: str | None = Field(
+        default=None, description="Who saved it, by name (username, else email)"
+    )
     created_at: datetime
 
 
@@ -80,6 +83,9 @@ class EvaluationOut(BaseModel):
     spec: SpecJson = Field(description="The latest version's spec, as saved")
     versions: list[VersionOut]
     created_by: str
+    created_by_name: str | None = Field(
+        default=None, description="Who saved it, by name (username, else email)"
+    )
     created_at: datetime
 
 
@@ -93,6 +99,9 @@ class EvaluationSummaryOut(BaseModel):
     version: int
     updated_at: datetime = Field(description="When the latest version was saved")
     created_by: str
+    created_by_name: str | None = Field(
+        default=None, description="Who saved it, by name (username, else email)"
+    )
 
 
 def _evaluation(session: Session, project: Project, slug: str) -> Evaluation | None:
@@ -127,6 +136,7 @@ def _out(evaluation: Evaluation, versions: list[EvaluationVersion]) -> dict[str,
             VersionOut.model_validate(v, from_attributes=True) for v in versions
         ],
         "created_by": evaluation.created_by,
+        "created_by_name": evaluation.created_by_name,
         "created_at": evaluation.created_at,
     }
 
@@ -160,8 +170,12 @@ def list_evaluations(
     )
     return [
         EvaluationSummaryOut(
-            slug=e.slug, version=v, updated_at=u, created_by=e.created_by
-        )
+            slug=e.slug,
+            version=v,
+            updated_at=u,
+            created_by=e.created_by,
+            created_by_name=e.created_by_name,
+        )  # fmt: skip
         for e, v, u in rows
     ]
 
