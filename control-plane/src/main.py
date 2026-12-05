@@ -20,6 +20,7 @@ from teehr_core.spec import json_schema as spec_json_schema
 
 from src import errors
 from src.config import Settings, get_settings
+from src.dashboard_spec import dashboard_schema
 from src.db import get_engine
 from src.formats import ARROW_STREAM, PARQUET
 from src.provisioning import (
@@ -29,6 +30,7 @@ from src.provisioning import (
     reconcile_on_start,
 )
 from src.routes import (
+    dashboards,
     datasets,
     domains,
     evaluations,
@@ -39,6 +41,7 @@ from src.routes import (
     tokens,
     uploads,
 )
+from src.routes.dashboards import DASHBOARD_SCHEMA
 from src.schemas import SPEC_SCHEMA
 
 logging.basicConfig(
@@ -104,6 +107,7 @@ app.include_router(uploads.router)
 app.include_router(job_grants.router)
 app.include_router(runs.router)
 app.include_router(evaluations.router)
+app.include_router(dashboards.router)
 app.include_router(tokens.router)
 app.include_router(me.router)
 errors.install(app)
@@ -180,35 +184,61 @@ def add_keycloak_login(schema: dict[str, Any], settings: Settings) -> dict[str, 
     return schema
 
 
-def add_spec_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Describe evaluation specs by teehr-core's JSON Schema: :data:`SPEC_SCHEMA` and
-    its definitions, under their own names, in the components.
+def _add_schema(
+    schema: dict[str, Any],
+    name: str,
+    model: dict[str, Any],
+    rename: Any = lambda n: n,
+) -> dict[str, Any]:
+    """Put a JSON Schema and its definitions in the components, as ``name`` and
+    ``rename(definition)``.
 
     A name the API already uses would make one schema stand for two things, so it
     fails here (and in the contract tests) rather than in a client.
     """
-    spec = spec_json_schema()
-    defs = spec.pop("$defs", {})
+    model = dict(model)
+    defs = {rename(k): v for k, v in model.pop("$defs", {}).items()}
     components = schema.setdefault("components", {}).setdefault("schemas", {})
-    taken = sorted((set(defs) | {SPEC_SCHEMA}) & set(components))
+    taken = sorted((set(defs) | {name}) & set(components))
     if taken:
         raise RuntimeError(f"spec schema names already used by the API: {taken}")
 
     def relink(node: Any) -> Any:
         if isinstance(node, dict):
-            return {
-                k: (v.replace("#/$defs/", "#/components/schemas/")
-                    if k == "$ref" and isinstance(v, str) else relink(v))
-                for k, v in node.items()
-            }  # fmt: skip
+            out = {}
+            for k, v in node.items():
+                if k == "$ref" and isinstance(v, str) and v.startswith("#/$defs/"):
+                    v = "#/components/schemas/" + rename(v.removeprefix("#/$defs/"))
+                    out[k] = v
+                else:
+                    out[k] = relink(v)
+            return out
         if isinstance(node, list):
             return [relink(v) for v in node]
         return node
 
-    components[SPEC_SCHEMA] = relink(spec)
-    for name, definition in defs.items():
-        components[name] = relink(definition)
+    components[name] = relink(model)
+    for key, definition in defs.items():
+        components[key] = relink(definition)
     return schema
+
+
+def add_spec_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Describe evaluation specs by teehr-core's JSON Schema: :data:`SPEC_SCHEMA`
+    and its definitions, under their own names, in the components."""
+    return _add_schema(schema, SPEC_SCHEMA, spec_json_schema())
+
+
+def add_dashboard_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Describe dashboard specs: :data:`DASHBOARD_SCHEMA` and its definitions,
+    each named ``Dashboard<Definition>`` (``DashboardPanel``) so none can take an
+    evaluation spec's name."""
+    return _add_schema(
+        schema,
+        DASHBOARD_SCHEMA,
+        dashboard_schema(),
+        lambda n: n if n.startswith("Dashboard") else f"Dashboard{n}",
+    )
 
 
 def _openapi() -> dict[str, Any]:
@@ -221,6 +251,7 @@ def _openapi() -> dict[str, Any]:
         )
         schema = errors.document(schema)
         schema = add_spec_schema(schema)
+        schema = add_dashboard_schema(schema)
         app.openapi_schema = add_keycloak_login(schema, get_settings())
     return app.openapi_schema
 
