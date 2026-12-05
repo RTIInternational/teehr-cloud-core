@@ -560,6 +560,902 @@
         "title": "CrosswalkOut",
         "type": "object"
       },
+      "DashboardBounds": {
+        "additionalProperties": false,
+        "description": "A range a column's numbers must fall in, inclusive (e.g. ``{min: -10}``).\n\nRows whose value is outside it, or isn't a number, are left out.",
+        "properties": {
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min"
+          }
+        },
+        "title": "Bounds",
+        "type": "object"
+      },
+      "DashboardCheckOut": {
+        "description": "Whether a spec would save, and what it would show.",
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationProblem"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRunOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "warnings": {
+            "description": "E.g. an evaluation with no succeeded run (its panels are empty)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "valid",
+          "errors",
+          "warnings",
+          "sources"
+        ],
+        "title": "DashboardCheckOut",
+        "type": "object"
+      },
+      "DashboardEvaluationSource": {
+        "additionalProperties": false,
+        "description": "Rows from a saved evaluation's results (its last aggregation stage).",
+        "properties": {
+          "evaluation": {
+            "description": "A saved evaluation in the dashboard's project.",
+            "title": "Evaluation",
+            "type": "string"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Show this run's results; without it, the evaluation's latest succeeded run, so new runs refresh the panel.",
+            "title": "Run"
+          }
+        },
+        "required": [
+          "evaluation"
+        ],
+        "title": "EvaluationSource",
+        "type": "object"
+      },
+      "DashboardLayout": {
+        "additionalProperties": false,
+        "description": "A panel's place on the grid: column ``x`` and row ``y``, ``w`` wide, ``h``\ntall.",
+        "properties": {
+          "h": {
+            "maximum": 40,
+            "minimum": 1,
+            "title": "H",
+            "type": "integer"
+          },
+          "w": {
+            "maximum": 12,
+            "minimum": 1,
+            "title": "W",
+            "type": "integer"
+          },
+          "x": {
+            "exclusiveMaximum": 12,
+            "minimum": 0,
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "minimum": 0,
+            "title": "Y",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "title": "Layout",
+        "type": "object"
+      },
+      "DashboardOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "evaluations": {
+            "description": "The evaluations it reads",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evaluations",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceRunOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Each evaluation it reads, with the run it shows (not in lists; empty when the stored spec no longer validates)",
+            "title": "Sources"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DashboardSpec"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The spec, as saved (not in lists)",
+            "title": "Spec"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by": {
+            "title": "Updated By",
+            "type": "string"
+          },
+          "updated_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who last changed it, by name",
+            "title": "Updated By Name"
+          },
+          "version": {
+            "description": "Goes up each time the spec changes",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "version",
+          "created_by",
+          "created_at",
+          "updated_by",
+          "updated_at",
+          "evaluations"
+        ],
+        "title": "DashboardOut",
+        "type": "object"
+      },
+      "DashboardPanel": {
+        "additionalProperties": false,
+        "description": "One view on the dashboard.",
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "map: the column that colors places.",
+            "title": "Color"
+          },
+          "columns": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "table: the columns, in order.",
+            "title": "Columns"
+          },
+          "id": {
+            "maxLength": 64,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "title": "Id",
+            "type": "string"
+          },
+          "interval": {
+            "default": true,
+            "description": "Draw a metric's bootstrap quantiles (<metric>_q*) as a band.",
+            "title": "Interval",
+            "type": "boolean"
+          },
+          "layout": {
+            "$ref": "#/components/schemas/DashboardLayout"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          },
+          "over": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "cdf: the grouping columns each curve pools (default: primary_series_key, when the results have it). Any other grouping that varies is chosen on the panel.",
+            "title": "Over"
+          },
+          "range_boxes": {
+            "default": false,
+            "description": "cdf or map: 'from' and 'to' boxes that leave out the metric's values past them while viewing.",
+            "title": "Range Boxes",
+            "type": "boolean"
+          },
+          "range_slider": {
+            "default": false,
+            "description": "cdf or map: a slider for the same range, its positions the values' percentiles (so a long tail takes little of it).",
+            "title": "Range Slider",
+            "type": "boolean"
+          },
+          "select": {
+            "anyOf": [
+              {
+                "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "map: a variable ($gage) that clicking a place sets to its key, so the map chooses the place other panels show.",
+            "title": "Select"
+          },
+          "series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A column whose values are lines.",
+            "title": "Series"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ],
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sort"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardEvaluationSource"
+              },
+              {
+                "$ref": "#/components/schemas/DashboardValuesSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "text: Markdown.",
+            "title": "Text"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title"
+          },
+          "type": {
+            "enum": [
+              "line",
+              "bar",
+              "scatter",
+              "cdf",
+              "map",
+              "table",
+              "stat",
+              "text"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Show values in this unit (default: the dashboard's).",
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardStatValue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "where": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/components/schemas/DashboardBounds"
+                }
+              ]
+            },
+            "description": "Only rows matching these filters: column: value (or a list of values), or column: {min, max} for a range, e.g. {kge: {min: -10}} to leave out outliers.",
+            "title": "Where",
+            "type": "object"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The column across.",
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The column(s) up.",
+            "title": "Y"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "layout"
+        ],
+        "title": "Panel",
+        "type": "object"
+      },
+      "DashboardSpec": {
+        "additionalProperties": false,
+        "description": "A dashboard: variables, and panels laid out on a 12-column grid.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Description"
+          },
+          "panels": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardPanel"
+            },
+            "title": "Panels",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Panels' unit unless they give one.",
+            "title": "Unit"
+          },
+          "variables": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DashboardVariable"
+            },
+            "title": "Variables",
+            "type": "object"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "DashboardSpec",
+        "type": "object"
+      },
+      "DashboardStatValue": {
+        "additionalProperties": false,
+        "description": "A ``stat`` panel's number: one column reduced over the rows.",
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "over": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The grouping columns the number pools (default: primary_series_key, when the results have it). Any other grouping that varies is chosen on the panel, never pooled.",
+            "title": "Over"
+          },
+          "reduce": {
+            "default": "median",
+            "enum": [
+              "median",
+              "mean",
+              "min",
+              "max",
+              "sum",
+              "count",
+              "first"
+            ],
+            "title": "Reduce",
+            "type": "string"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "StatValue",
+        "type": "object"
+      },
+      "DashboardUseOut": {
+        "description": "A dashboard that reads the evaluation.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title"
+        ],
+        "title": "DashboardUseOut",
+        "type": "object"
+      },
+      "DashboardValues": {
+        "additionalProperties": false,
+        "description": "Time series values of one series, with its matching series in other\ndatasets.",
+        "properties": {
+          "end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End"
+          },
+          "issues": {
+            "default": 1,
+            "description": "Forecasts: how many of the latest issues to draw.",
+            "maximum": 20,
+            "minimum": 1,
+            "title": "Issues",
+            "type": "integer"
+          },
+          "on_attribute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A series attribute shared by the primary and secondary series.",
+            "title": "On Attribute"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "pattern": "^P(\\d+W)?(\\d+D)?(T(\\d+H)?(\\d+M)?(\\d+S)?)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The span before the latest value, e.g. P30D. Or give start and end.",
+            "title": "Period"
+          },
+          "primary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The primary dataset, usually observations (the project's, or public.<name>).",
+            "title": "Primary"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A crosswalk dataset mapping the primary series (left_key) to secondary series (right_key).",
+            "title": "Relation"
+          },
+          "secondary": {
+            "description": "Datasets drawn with the primary series.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Secondary",
+            "type": "array"
+          },
+          "series": {
+            "description": "A series key (of the primary dataset when there is one), or a variable such as $gage.",
+            "title": "Series",
+            "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start"
+          }
+        },
+        "required": [
+          "series"
+        ],
+        "title": "Values",
+        "type": "object"
+      },
+      "DashboardValuesSource": {
+        "additionalProperties": false,
+        "description": "Rows of time series values (a hydrograph).",
+        "properties": {
+          "values": {
+            "$ref": "#/components/schemas/DashboardValues"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "ValuesSource",
+        "type": "object"
+      },
+      "DashboardVariable": {
+        "additionalProperties": false,
+        "description": "A dashboard-wide choice that panels refer to as ``$name``.",
+        "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The first choice; the first option when omitted.",
+            "title": "Default"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardVariableFrom"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          },
+          "multi": {
+            "default": false,
+            "description": "Allow choosing several values.",
+            "title": "Multi",
+            "type": "boolean"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Options"
+          }
+        },
+        "title": "Variable",
+        "type": "object"
+      },
+      "DashboardVariableFrom": {
+        "additionalProperties": false,
+        "description": "A variable's options: the distinct values of a column in an evaluation's\nresults.",
+        "properties": {
+          "column": {
+            "description": "A column of its results, e.g. primary_series_key.",
+            "title": "Column",
+            "type": "string"
+          },
+          "evaluation": {
+            "description": "A saved evaluation in the dashboard's project.",
+            "title": "Evaluation",
+            "type": "string"
+          },
+          "where": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/components/schemas/DashboardBounds"
+                }
+              ]
+            },
+            "description": "Only rows matching these filters; may refer to earlier variables (e.g. {rfc: $rfc}), so options cascade.",
+            "title": "Where",
+            "type": "object"
+          }
+        },
+        "required": [
+          "evaluation",
+          "column"
+        ],
+        "title": "VariableFrom",
+        "type": "object"
+      },
       "DataPageOut": {
         "description": "A page of rows (JSON). Arrow and Parquet pages carry ``next_cursor`` and\n``total`` in the ``X-Next-Cursor`` and ``X-Total-Rows`` headers instead.",
         "properties": {
@@ -1113,6 +2009,14 @@
             ],
             "description": "Who saved it, by name (username, else email)",
             "title": "Created By Name"
+          },
+          "dashboards": {
+            "description": "The project's dashboards that read it",
+            "items": {
+              "$ref": "#/components/schemas/DashboardUseOut"
+            },
+            "title": "Dashboards",
+            "type": "array"
           },
           "slug": {
             "title": "Slug",
@@ -4004,6 +4908,14 @@
             "description": "Who saved it, by name (username, else email)",
             "title": "Created By Name"
           },
+          "dashboards": {
+            "description": "The project's dashboards that read it",
+            "items": {
+              "$ref": "#/components/schemas/DashboardUseOut"
+            },
+            "title": "Dashboards",
+            "type": "array"
+          },
           "plan": {
             "$ref": "#/components/schemas/PlanOut"
           },
@@ -4141,6 +5053,65 @@
           "metrics"
         ],
         "title": "Skill",
+        "type": "object"
+      },
+      "SourceRunOut": {
+        "description": "The run a dashboard shows for one evaluation.",
+        "properties": {
+          "evaluation": {
+            "title": "Evaluation",
+            "type": "string"
+          },
+          "evaluation_version": {
+            "description": "The evaluation's latest version",
+            "title": "Evaluation Version",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its latest succeeded run (null: none yet)",
+            "title": "Run Id"
+          },
+          "run_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version that run ran (below evaluation_version: the latest hasn't run yet)",
+            "title": "Run Version"
+          }
+        },
+        "required": [
+          "evaluation",
+          "evaluation_version",
+          "run_id",
+          "run_version",
+          "finished_at"
+        ],
+        "title": "SourceRunOut",
         "type": "object"
       },
       "Stage": {
@@ -6786,6 +7757,450 @@
         ]
       }
     },
+    "/v1/projects/{name}/dashboards": {
+      "get": {
+        "description": "The project's saved dashboards (without their specs). Needs the read role.",
+        "operationId": "list_dashboards",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DashboardOut"
+                  },
+                  "title": "Response List Dashboards",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Dashboards",
+        "tags": [
+          "dashboards"
+        ]
+      }
+    },
+    "/v1/projects/{name}/dashboards/validate": {
+      "post": {
+        "description": "Check a spec against the schema and the project's evaluations and runs, as\nsaving would (200 either way), and say which run each evaluation would show, so\nan editor can preview a spec before it's saved. Needs the read role.",
+        "operationId": "validate_dashboard",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DashboardSpec"
+                  }
+                ],
+                "title": "Spec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Validate Dashboard",
+        "tags": [
+          "dashboards"
+        ]
+      }
+    },
+    "/v1/projects/{name}/dashboards/{dashboard}": {
+      "delete": {
+        "description": "Delete a dashboard (the evaluations and runs it reads stay). Needs the write\nrole.",
+        "operationId": "delete_dashboard",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The dashboard's name",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "description": "The dashboard's name",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "title": "Dashboard",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Signed in, but without the project role this needs"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete Dashboard",
+        "tags": [
+          "dashboards"
+        ]
+      },
+      "get": {
+        "description": "A saved dashboard: its spec, and the run each evaluation it reads shows.\nNeeds the read role.",
+        "operationId": "get_dashboard",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The dashboard's name",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "description": "The dashboard's name",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "title": "Dashboard",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Dashboard",
+        "tags": [
+          "dashboards"
+        ]
+      },
+      "put": {
+        "description": "Create or update a dashboard (422 with every problem: the spec's, or\nevaluations and runs it names that aren't in the project). A spec that means\nthe same as the saved one keeps its version. Needs the write role.",
+        "operationId": "save_dashboard",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The dashboard's name",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "description": "The dashboard's name",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "title": "Dashboard",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DashboardSpec"
+                  }
+                ],
+                "title": "Spec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOut"
+                }
+              }
+            },
+            "description": "Saved as a new dashboard"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Signed in, but without the project role this needs"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Save Dashboard",
+        "tags": [
+          "dashboards"
+        ]
+      }
+    },
     "/v1/projects/{name}/datasets": {
       "get": {
         "operationId": "list_datasets",
@@ -8442,7 +9857,7 @@
     },
     "/v1/projects/{name}/evaluations/{slug}": {
       "delete": {
-        "description": "Delete an evaluation with its versions, runs and their tables\n(``results_``, ``pairs_``, ``state_<slug>_v<n>``, dropped as you), unless\n``keep_results``. Refused\nwhile one of its runs is going. Needs the admin role.",
+        "description": "Delete an evaluation with its versions, runs and their tables\n(``results_``, ``pairs_``, ``state_<slug>_v<n>``, dropped as you), unless\n``keep_results``. Refused while one of its runs is going, and while dashboards\nread it (409 naming them in ``dashboards``) unless ``force``. Needs the admin\nrole.",
         "operationId": "delete_evaluation",
         "parameters": [
           {
@@ -8478,6 +9893,18 @@
               "default": false,
               "description": "Keep the runs' tables (as datasets of their own)",
               "title": "Keep Results",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Delete it even though dashboards read it (they go empty)",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Delete it even though dashboards read it (they go empty)",
+              "title": "Force",
               "type": "boolean"
             }
           }
