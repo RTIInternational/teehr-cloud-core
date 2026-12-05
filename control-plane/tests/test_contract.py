@@ -65,6 +65,7 @@ OPERATION_IDS = {
     "get_dashboard",
     "save_dashboard",
     "delete_dashboard",
+    "dashboard_values",
     "list_runs",
     "get_run",
     "cancel_run",
