@@ -412,3 +412,98 @@ def test_deleting_a_project_deletes_its_dashboards(client, polaris):
     assert client.delete(BASE, headers=ALICE).status_code == 204
     create(client)
     assert client.get(f"{BASE}/dashboards", headers=ALICE).json() == []
+
+
+# --- hydrograph values ------------------------------------------------------
+
+VALUES = f"{BASE}/dashboards/values"
+
+
+def _values(client, values, key="usgs-a", headers=ALICE, **kw):
+    return client.post(
+        VALUES, json={"values": values, "key": key, **kw}, headers=headers
+    )
+
+
+def test_a_series_and_its_matches_through_the_crosswalk(client, lake, jobs, tables):  # noqa: F811
+    from tests.test_runs import OBS, SIM
+
+    resp = _values(
+        client,
+        {"primary": "usgs_obs", "secondary": "nwm_sr", "relation": "usgs_nwm",
+         "series": "$gage"},
+    )  # fmt: skip
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert (body["unit"], body["thinned"]) == ("m3/s", False)
+    by = {}
+    for r in body["rows"]:
+        by.setdefault((r["dataset"], r["series_key"]), []).append(r["value"])
+    assert by == {
+        ("usgs_obs", "usgs-a"): OBS["usgs-a"],
+        ("nwm_sr", "nwm-1"): SIM["nwm-1"],
+    }
+    forecast = [r for r in body["rows"] if r["dataset"] == "nwm_sr"]
+    assert all(r["reference_time"] for r in forecast)
+
+
+def test_values_in_another_unit_and_over_a_period(client, lake, jobs, tables):  # noqa: F811
+    from tests.test_runs_plan import CFS
+
+    resp = _values(client, {"primary": "usgs_obs", "series": "x", "period": "PT2H"},
+                   unit=CFS)  # fmt: skip
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["unit"] == CFS
+    # The last two hours before the latest value (T0 + 3h): three values.
+    assert [round(r["value"], 3) for r in body["rows"]] == [
+        round(v / 0.028316846592, 3) for v in (2.0, 3.0, 4.0)
+    ]
+
+
+def test_values_refused(client, lake, jobs, tables):  # noqa: F811
+    missing = _values(client, {"primary": "nope", "series": "x"})
+    assert missing.status_code == 404
+    not_a_crosswalk = _values(
+        client,
+        {"primary": "usgs_obs", "secondary": "nwm_sr", "relation": "nwm_sr",
+         "series": "x"},
+    )  # fmt: skip
+    assert not_a_crosswalk.status_code == 422
+    invalid = _values(client, {"primary": "usgs_obs", "relation": "usgs_nwm",
+                               "series": "x"})  # fmt: skip
+    assert invalid.status_code == 422
+    assert invalid.json()["errors"][0]["loc"][:2] == ["body", "values"]
+    assert _values(client, {"primary": "usgs_obs", "series": "x"},
+                   headers=BOB).status_code == 404  # fmt: skip
+
+
+def test_long_series_keep_each_buckets_lowest_and_highest():
+    from datetime import UTC, datetime, timedelta
+
+    import pyarrow as pa
+
+    from src.values import SCHEMA, at_most
+
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    n = 10_000
+    values = [float(i % 100) for i in range(n)]
+    values[5_000] = 1_000.0  # a peak
+    rows = pa.Table.from_arrays(
+        [
+            pa.array(["o"] * n),
+            pa.array(["usgs-a"] * n),
+            pa.nulls(n, SCHEMA.field("reference_time").type),
+            pa.nulls(n, pa.string()),
+            pa.array(
+                [t0 + timedelta(hours=i) for i in range(n)],
+                SCHEMA.field("value_time").type,
+            ),  # fmt: skip
+            pa.array(values),
+        ],
+        schema=SCHEMA,
+    )
+    kept, thinned = at_most(rows, 1_000)
+    assert thinned and kept.num_rows <= 1_000
+    assert max(kept.column("value").to_pylist()) == 1_000.0
+    assert at_most(rows, n) == (rows, False)

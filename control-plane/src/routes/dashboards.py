@@ -8,14 +8,14 @@ succeeded run), so a client draws it without looking runs up itself.
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, HTTPException, Path, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Response, status
 from pydantic import BaseModel, Field, ValidationError
 from pydantic.json_schema import WithJsonSchema
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src import dashboards
-from src.dashboard_spec import load_dashboard, stored_dashboard
+from src.dashboard_spec import Values, load_dashboard, stored_dashboard
 from src.errors import problem
 from src.models import Dashboard, Project, Role
 from src.routes.projects import (
@@ -27,6 +27,8 @@ from src.routes.projects import (
     _errors,
 )
 from src.schemas import ValidationProblem
+from src.tables import TableError, TableForbidden, TableMissing, Tables, get_tables
+from src.values import ValuesProblem, hydrograph
 
 router = APIRouter(prefix="/v1/projects/{name}/dashboards", tags=["dashboards"])
 
@@ -36,6 +38,9 @@ DashboardJson = Annotated[
     dict[str, Any],
     WithJsonSchema({"allOf": [{"$ref": f"#/components/schemas/{DASHBOARD_SCHEMA}"}]}),
 ]
+
+#: Values a hydrograph reads per dataset (its lowest and highest per bucket beyond).
+LIVE_POINTS = 20_000
 
 DASHBOARD_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
 DashboardName = Annotated[
@@ -88,6 +93,37 @@ class DashboardCheckOut(BaseModel):
         description="E.g. an evaluation with no succeeded run (its panels are empty)"
     )
     sources: list[SourceRunOut]
+
+
+class ValuesIn(BaseModel):
+    """A hydrograph to draw: a panel's values source and the series chosen."""
+
+    values: Annotated[
+        dict[str, Any],
+        WithJsonSchema({"allOf": [{"$ref": "#/components/schemas/DashboardValues"}]}),
+    ] = Field(description="The panel's source.values")
+    key: str = Field(min_length=1, description="The series, e.g. the chosen gage")
+    unit: str | None = Field(
+        default=None, description="Values in this unit (default: the first dataset's)"
+    )
+
+
+class ValueRow(BaseModel):
+    dataset: str
+    series_key: str | None
+    reference_time: datetime | None
+    member: str | None
+    value_time: datetime | None
+    value: float | None
+
+
+class ValuesOut(BaseModel):
+    unit: str | None = Field(description="The values' unit")
+    thinned: bool = Field(
+        description="Some dataset had more values than drawn: its lowest and highest "
+        "per time bucket"
+    )
+    rows: list[ValueRow]
 
 
 def _sources(runs: list[dashboards.SourceRun]) -> list[SourceRunOut]:
@@ -196,6 +232,60 @@ def validate_dashboard(
     ]
     return DashboardCheckOut(
         valid=True, errors=[], warnings=warnings, sources=_sources(runs)
+    )
+
+
+@router.post(
+    "/values",
+    operation_id="dashboard_values",
+    response_model=ValuesOut,
+    responses=_errors(401, 403, 404, 502, 503),
+)
+def dashboard_values(
+    name: ProjectName,
+    body: ValuesIn,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    tables: Annotated[Tables | None, Depends(get_tables)],
+):
+    """A hydrograph panel's rows: the series, its matching series in the other
+    datasets, over the period, in one unit, read as you. Each dataset gives at most
+    20,000 values (its lowest and highest per time bucket beyond: ``thinned``).
+    Needs the read role."""
+    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    try:
+        values = Values.model_validate(body.values)
+    except ValidationError as exc:
+        errors = [
+            {"loc": ["body", "values", *map(str, e["loc"])], "msg": e["msg"],
+             "type": e["type"]}
+            for e in exc.errors(include_url=False)
+        ]  # fmt: skip
+        return problem(422, errors[0]["msg"], errors=errors)
+    if tables is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Table storage is not configured"
+        )
+    try:
+        drawn = hydrograph(
+            session, project, tables, identity.token, values, body.key, body.unit,
+            LIVE_POINTS,
+        )  # fmt: skip
+    except ValuesProblem as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    except TableForbidden as exc:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "The catalog refused reading the values"
+        ) from exc
+    except TableMissing as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except TableError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "The catalog could not read the values"
+        ) from exc
+    return ValuesOut(
+        unit=drawn.unit, thinned=drawn.thinned, rows=drawn.rows.to_pylist()
     )
 
 
