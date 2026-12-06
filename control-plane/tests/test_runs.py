@@ -458,6 +458,20 @@ def test_a_failed_run_says_why(client, lake, jobs):  # noqa: F811
     assert run["status"] == "failed" and "HTTP 502" in run["error"]
 
 
+def test_the_evaluations_list_says_each_ones_last_run(client, lake, jobs):  # noqa: F811
+    kube, _ = jobs
+    saved(client)
+    client.put(f"{EVALUATIONS}/idle", json=spec(), headers=ALICE)
+    client.post(f"{EVALUATIONS}/e/runs", headers=ALICE_NOW)
+    run_job(client, kube)
+    latest = client.post(f"{EVALUATIONS}/e/runs", headers=ALICE_NOW).json()
+
+    listed = {e["slug"]: e for e in client.get(EVALUATIONS, headers=ALICE).json()}
+    assert listed["idle"]["last_run"] is None
+    last = listed["e"]["last_run"]
+    assert (last["id"], last["status"], last["version"]) == (latest["id"], "queued", 1)
+
+
 def test_deleting_an_evaluation_deletes_its_runs_and_results(
     client, lake, jobs, tables
 ):  # noqa: F811
