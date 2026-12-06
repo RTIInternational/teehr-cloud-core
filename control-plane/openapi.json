@@ -3505,6 +3505,18 @@
             "title": "Family",
             "type": "string"
           },
+          "formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its definition as LaTeX math (symbols as in teehr-core's docs/metrics.md); null if it has none",
+            "title": "Formula"
+          },
           "merges": {
             "description": "Whether it can be computed from merged state, so runs can be incremental",
             "title": "Merges",
