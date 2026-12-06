@@ -994,6 +994,11 @@ class MetricOut(BaseModel):
     aliases: list[str]
     family: str
     description: str = Field(description="Its definition")
+    formula: str | None = Field(
+        default=None,
+        description="Its definition as LaTeX math (symbols as in teehr-core's "
+        "docs/metrics.md); null if it has none",
+    )
     parameters: list[str] = Field(description="The spec options it takes")
     required: list[str] = Field(description="Of those, the ones it needs")
     reads: list[str] = Field(

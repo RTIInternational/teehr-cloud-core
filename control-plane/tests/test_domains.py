@@ -179,6 +179,8 @@ def test_metrics_are_listed_with_what_a_spec_needs(client):
     assert "kge" in kge["aliases"] and kge["family"] == "efficiency"
     assert set(kge["parameters"]) == {"sr", "sa", "sb"} and kge["merges"] is True
     assert kge["unit"] == "ratio" and kge["available"] is True
+    assert kge["formula"].startswith(r"1 - \sqrt{")
+    assert all(m["formula"] for m in metrics.values())
     assert metrics["hits"]["required"] == ["threshold"]
     assert metrics["spearman_correlation"]["merges"] is False
     mase = metrics["mean_absolute_scaled_error"]
