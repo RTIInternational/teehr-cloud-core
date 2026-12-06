@@ -499,6 +499,34 @@ class Run(Base):
     shard_plan: Mapped[dict | None] = mapped_column(JSON)
 
 
+class Dashboard(Base):
+    """A saved dashboard: a spec (``dashboard_spec``) under a name in a project. Its
+    ``version`` goes up only when the spec changes (``spec_hash``); earlier specs
+    aren't kept."""
+
+    __tablename__ = "dashboards"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(_fk("projects"))
+    name: Mapped[str] = mapped_column(String(64))
+    spec: Mapped[dict] = mapped_column(JSON)
+    spec_hash: Mapped[str] = mapped_column(String(64))
+    version: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+    updated_by: Mapped[str] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+
+
 class RunShard(Base):
     """One shard of a run, in the queue the run's pods work (ADR-0017).
 
@@ -553,5 +581,7 @@ for _cls, _column in [
     (Evaluation, "created_by"),
     (EvaluationVersion, "created_by"),
     (Run, "created_by"),
+    (Dashboard, "created_by"),
+    (Dashboard, "updated_by"),
 ]:
     _named(_cls, _column)

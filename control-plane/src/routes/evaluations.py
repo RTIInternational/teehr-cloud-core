@@ -27,6 +27,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from src.access import project_roles
+from src.dashboards import dashboards_using
 from src.delegation import (
     Delegation,
     DelegationError,
@@ -77,6 +78,13 @@ class VersionOut(BaseModel):
     created_at: datetime
 
 
+class DashboardUseOut(BaseModel):
+    """A dashboard that reads the evaluation."""
+
+    name: str
+    title: str
+
+
 class EvaluationOut(BaseModel):
     slug: str
     version: int = Field(description="The latest version")
@@ -87,6 +95,9 @@ class EvaluationOut(BaseModel):
         default=None, description="Who saved it, by name (username, else email)"
     )
     created_at: datetime
+    dashboards: list[DashboardUseOut] = Field(
+        default_factory=list, description="The project's dashboards that read it"
+    )
 
 
 class SavedOut(EvaluationOut):
@@ -126,7 +137,12 @@ def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, detail="Evaluation not found")
 
 
-def _out(evaluation: Evaluation, versions: list[EvaluationVersion]) -> dict[str, Any]:
+def _out(
+    session: Session,
+    project: Project,
+    evaluation: Evaluation,
+    versions: list[EvaluationVersion],
+) -> dict[str, Any]:
     latest = versions[-1]
     return {
         "slug": evaluation.slug,
@@ -138,6 +154,10 @@ def _out(evaluation: Evaluation, versions: list[EvaluationVersion]) -> dict[str,
         "created_by": evaluation.created_by,
         "created_by_name": evaluation.created_by_name,
         "created_at": evaluation.created_at,
+        "dashboards": [
+            DashboardUseOut(name=d.name, title=d.title)
+            for d in dashboards_using(session, project, evaluation.slug)
+        ],
     }
 
 
@@ -240,7 +260,7 @@ def save_evaluation(
         session.refresh(v)
     if created:
         response.status_code = status.HTTP_201_CREATED
-    return {**_out(evaluation, versions), "changed": changed,
+    return {**_out(session, project, evaluation, versions), "changed": changed,
             "plan": PlanOut.model_validate(planned, from_attributes=True)}  # fmt: skip
 
 
@@ -262,7 +282,7 @@ def get_evaluation(
     evaluation = _evaluation(session, project, slug)
     if evaluation is None:
         raise _not_found()
-    return _out(evaluation, _versions(session, evaluation))
+    return _out(session, project, evaluation, _versions(session, evaluation))
 
 
 @router.get(
@@ -313,15 +333,28 @@ def delete_evaluation(
         bool,
         Query(description="Keep the runs' tables (as datasets of their own)"),
     ] = False,
+    force: Annotated[
+        bool,
+        Query(description="Delete it even though dashboards read it (they go empty)"),
+    ] = False,
 ):
     """Delete an evaluation with its versions, runs and their tables
     (``results_``, ``pairs_``, ``state_<slug>_v<n>``, dropped as you), unless
-    ``keep_results``. Refused
-    while one of its runs is going. Needs the admin role."""
+    ``keep_results``. Refused while one of its runs is going, and while dashboards
+    read it (409 naming them in ``dashboards``) unless ``force``. Needs the admin
+    role."""
     project, my_role = _authorize(session, name, identity, settings, Role.ADMIN)
     evaluation = _evaluation(session, project, slug)
     if evaluation is None:
         raise _not_found()
+    readers = [d.name for d in dashboards_using(session, project, slug)]
+    if readers and not force:
+        return problem(
+            409,
+            f"dashboards read '{slug}': {', '.join(readers)}; delete or change them, "
+            "or delete it anyway with force=true",
+            dashboards=readers,
+        )
     versions = _versions(session, evaluation)
     runs = session.scalars(
         select(Run).where(Run.evaluation_version_id.in_([v.id for v in versions]))
