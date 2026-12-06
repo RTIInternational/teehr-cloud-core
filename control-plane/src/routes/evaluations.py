@@ -105,6 +105,16 @@ class SavedOut(EvaluationOut):
     plan: PlanOut
 
 
+class LastRunOut(BaseModel):
+    """An evaluation's most recent run, of any version."""
+
+    id: str
+    version: int = Field(description="The version it ran")
+    status: str = Field(description="A JobStatus: queued, running, succeeded, ...")
+    created_at: datetime
+    finished_at: datetime | None = None
+
+
 class EvaluationSummaryOut(BaseModel):
     slug: str
     version: int
@@ -112,6 +122,9 @@ class EvaluationSummaryOut(BaseModel):
     created_by: str
     created_by_name: str | None = Field(
         default=None, description="Who saved it, by name (username, else email)"
+    )
+    last_run: LastRunOut | None = Field(
+        default=None, description="Its most recent run (null: never run)"
     )
 
 
@@ -187,7 +200,8 @@ def list_evaluations(
         .join(latest, latest.c.evaluation_id == Evaluation.id)
         .where(Evaluation.project_id == project.id)
         .order_by(Evaluation.slug)
-    )
+    ).all()
+    last = _last_runs(session, project)
     return [
         EvaluationSummaryOut(
             slug=e.slug,
@@ -195,9 +209,44 @@ def list_evaluations(
             updated_at=u,
             created_by=e.created_by,
             created_by_name=e.created_by_name,
+            last_run=last.get(e.id),
         )  # fmt: skip
         for e, v, u in rows
     ]
+
+
+def _last_runs(session: Session, project: Project) -> dict[Any, LastRunOut]:
+    """Each of the project's evaluations' most recent run, by evaluation id."""
+    ranked = (
+        select(
+            EvaluationVersion.evaluation_id,
+            EvaluationVersion.version,
+            Run.id,
+            Run.status,
+            Run.created_at,
+            Run.finished_at,
+            func.row_number()
+            .over(
+                partition_by=EvaluationVersion.evaluation_id,
+                order_by=(Run.created_at.desc(), Run.id.desc()),
+            )
+            .label("n"),
+        )
+        .join(EvaluationVersion, EvaluationVersion.id == Run.evaluation_version_id)
+        .where(Run.project_id == project.id)
+        .subquery()
+    )
+    rows = session.execute(select(ranked).where(ranked.c.n == 1))
+    return {
+        r.evaluation_id: LastRunOut(
+            id=str(r.id),
+            version=r.version,
+            status=r.status,
+            created_at=r.created_at,
+            finished_at=r.finished_at,
+        )  # fmt: skip
+        for r in rows
+    }
 
 
 @router.put(

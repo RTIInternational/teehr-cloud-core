@@ -2188,6 +2188,17 @@
             "description": "Who saved it, by name (username, else email)",
             "title": "Created By Name"
           },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its most recent run (null: never run)"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -3061,6 +3072,50 @@
         ],
         "title": "JobStatus",
         "type": "string"
+      },
+      "LastRunOut": {
+        "description": "An evaluation's most recent run, of any version.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "A JobStatus: queued, running, succeeded, ...",
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version it ran",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "status",
+          "created_at"
+        ],
+        "title": "LastRunOut",
+        "type": "object"
       },
       "LayerCreate": {
         "additionalProperties": false,
