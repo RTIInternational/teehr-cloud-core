@@ -9,6 +9,10 @@ RUN sed -i 's|http://deb.debian.org/debian|https://deb.debian.org/debian|g; s|ht
 # every dependency installs from a wheel.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
+# tippecanoe builds layers' vector tiles (ADR-0026); Debian's 2.x writes PMTiles.
+RUN apt-get update && apt-get install -y --no-install-recommends tippecanoe \
+    && rm -rf /var/lib/apt/lists/*
+
 # Dependencies first so code changes don't bust the install layer.
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir .
@@ -24,7 +28,7 @@ ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
 # Fail the build if a runtime library a wheel needs is missing.
-RUN python -c "import src.main"
+RUN python -c "import src.main" && tippecanoe --version
 
 EXPOSE 8000
 

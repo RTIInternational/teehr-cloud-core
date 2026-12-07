@@ -17,6 +17,7 @@ anywhere.
 
 import contextlib
 import json
+import logging
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
@@ -127,6 +128,7 @@ from src.schemas import (
     TimeseriesCreate,
     WriteOut,
 )
+from src.staging import Staging, get_tiles
 from src.tables import (
     DataMismatch,
     Layout,
@@ -142,7 +144,9 @@ from src.tables import (
     duplicate_keys,
     get_tables,
 )
+from src.tiles import layer_prefix
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/projects/{name}/datasets", tags=["datasets"])
 
 TablesDep = Annotated[Tables | None, Depends(get_tables)]
@@ -798,6 +802,7 @@ def delete_dataset(
     identity: IdentityDep,
     settings: SettingsDep,
     tables: TablesDep,
+    tiles_store: Annotated[Staging | None, Depends(get_tiles)],
 ) -> Response:
     """Delete a dataset: drops its table and data files, as the caller.
 
@@ -870,6 +875,12 @@ def delete_dataset(
             ) from exc
         session.delete(target)
         session.commit()
+        if target.kind == LAYER and tiles_store is not None:
+            # Its vector tiles (ADR-0026). Best effort: keys are unique per build.
+            try:
+                tiles_store.delete_prefix(layer_prefix(project.id, target.id))
+            except Exception:  # noqa: BLE001 - a leftover archive changes nothing
+                logger.warning("couldn't remove %s's tiles", target.name)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

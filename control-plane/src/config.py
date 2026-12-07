@@ -116,6 +116,9 @@ class Settings:
     # Static keys (local); None: the default chain (IRSA on AWS).
     staging_access_key: str | None = None
     staging_secret_key: str | None = None
+    # Layer vector tiles (ADR-0026): a bucket of PMTiles archives, reached like
+    # staging (same endpoint and keys). None = tiles disabled.
+    tiles_bucket: str | None = None
     upload_url_ttl_seconds: int = 3600
     max_upload_bytes: int = 5 * 1024**3
     # Jobs the API starts (ADR-0014): the image their pods run (the control
@@ -232,6 +235,7 @@ def get_settings() -> Settings:
         keycloak_admin_url=os.getenv("KEYCLOAK_ADMIN_URL") or None,
         keycloak_realm=os.getenv("KEYCLOAK_REALM", "teehr"),
         staging_bucket=os.getenv("STAGING_BUCKET") or None,
+        tiles_bucket=os.getenv("TILES_BUCKET") or None,
         staging_endpoint=os.getenv("STAGING_S3_ENDPOINT") or None,
         staging_public_endpoint=os.getenv("STAGING_S3_PUBLIC_ENDPOINT") or None,
         staging_access_key=os.getenv("STAGING_S3_ACCESS_KEY") or None,

@@ -83,6 +83,7 @@ so they have one source.
 | `controlPlane.enabled` | The project control plane isn't deployed, and its Keycloak clients, service-account roles and Polaris `service_admin` binding are off. Set `true` only with the keys below and a `control-plane-secrets` entry in the remote secrets (`client-secret`, `jobs-client-secret`, `automation-client-secret`, `job-token-key`). |
 | `irsa.controlPlaneRoleArn` | The control plane's service account has no IAM role, so uploads can't be staged. Terraform output `control_plane_role_arn`. |
 | `controlPlane.stagingBucket` | Uploads are disabled. Terraform output `upload_staging_bucket`. |
+| `controlPlane.tilesBucket` | Layers get no vector tiles (`PUT …/tiles` answers 503). Terraform output `layer_tiles_bucket`. |
 | `controlPlane.projectCreatorRoles` | Any signed-in user may create a project. A dark launch sets `control-plane-admin`. |
 | `enableLocalDevFrontendClient` | Defaults to `false` in project environment variables. When set to `true`, enables the Keycloak client `teehr-frontend-local-dev` for localhost browser-based frontend development. Keep disabled unless local standalone frontend access is explicitly required for that environment. |
 

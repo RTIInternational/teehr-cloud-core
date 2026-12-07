@@ -1,0 +1,301 @@
+"""Layer vector tiles (ADR-0026): a PMTiles archive per layer, built in a job and served
+by byte range.
+
+- ``PUT …/datasets/{layer}/tiles`` builds them: a job reads the layer as the caller,
+  runs tippecanoe and uploads the archive to the tiles bucket by a presigned URL. Nothing
+  starts when the tiles are already of the table's current snapshot, or a build is going.
+- ``GET …/datasets/{layer}/tiles`` says how the latest build went.
+- ``GET …/datasets/{layer}/tiles.pmtiles`` serves the archive, whole or by ``Range``, to
+  whoever can read the layer (a map reads it by range requests).
+"""
+
+import re
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from sqlalchemy.orm import Session
+
+from src.access import project_roles
+from src.dataset_types import LAYER
+from src.delegation import (
+    Delegation,
+    DelegationError,
+    Sealer,
+    get_delegation,
+    get_sealer,
+)
+from src.errors import APIError
+from src.jobs import JobRefused, reconcile, start_job
+from src.kube import Kube, KubeError, get_kube
+from src.models import Dataset, Job, JobStatus, LayerTiles, Project, Role
+from src.routes.datasets import (
+    DatasetName,
+    TablesDep,
+    _authorize_dataset_op,
+    _catalog_errors,
+    _dataset,
+    _require_tables,
+)
+from src.routes.projects import (
+    IdentityDep,
+    ProjectName,
+    SessionDep,
+    SettingsDep,
+    _authorize,
+    _errors,
+)
+from src.schemas import TilesBuildOut
+from src.staging import StagedMissing, Staging, get_tiles
+from src.tiles import _builds, latest_built, object_key
+
+router = APIRouter(prefix="/v1/projects/{name}/datasets", tags=["datasets"])
+
+TilesDep = Annotated[Staging | None, Depends(get_tiles)]
+KubeDep = Annotated[Kube | None, Depends(get_kube)]
+ACTIVE = (JobStatus.QUEUED.value, JobStatus.RUNNING.value)
+PMTILES = "application/vnd.pmtiles"
+#: How long a browser may keep a range of an archive: one never changes (a rebuild
+#: writes a new one, with a new ETag).
+CACHE = "private, max-age=86400"
+_RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
+
+
+def _layer(session: Session, project: Project, name: str) -> Dataset:
+    record = _dataset(session, project, name)
+    if record.kind != LAYER:
+        raise APIError(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"'{record.name}' is a {record.kind}: only layers have tiles",
+        )
+    return record
+
+
+def _sync(session: Session, kube: Kube | None, build: LayerTiles) -> None:
+    """Fail a build whose job died without reporting."""
+    job = session.get(Job, build.job_id) if build.job_id else None
+    if job is not None and reconcile(kube, job):
+        build.status, build.error = job.status.value, job.error
+        build.finished_at = job.finished_at
+        session.commit()
+
+
+def _out(build: LayerTiles, snapshot: int | None) -> TilesBuildOut:
+    out = TilesBuildOut.model_validate(build)
+    if build.snapshot_id is not None and snapshot is not None:
+        out.current = build.snapshot_id == snapshot
+    return out
+
+
+def _snapshot(tables, identity, project, my_role, record) -> int | None:
+    with _catalog_errors(project, my_role, record.name):
+        return tables.current_snapshot(identity.token, project.name, record.name)
+
+
+@router.put(
+    "/{dataset}/tiles",
+    operation_id="build_layer_tiles",
+    response_model=TilesBuildOut,
+    responses={
+        **_errors(401, 403, 404, 409, 429, 502, 503),
+        202: {"description": "A build started, or one is going"},
+    },
+)
+def build_layer_tiles(
+    name: ProjectName,
+    dataset: DatasetName,
+    response: Response,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    tables: TablesDep,
+    kube: KubeDep,
+    store: TilesDep,
+    delegation: Annotated[Delegation | None, Depends(get_delegation)],
+    sealer: Annotated[Sealer | None, Depends(get_sealer)],
+) -> TilesBuildOut:
+    """Build the layer's vector tiles from its table now (write role): 202 with the
+    build, polled with `GET …/tiles`. When they're already of the table's current
+    snapshot, nothing starts (200); when a build is going, that one is returned (202)."""
+    project, my_role = _authorize_dataset_op(
+        session, name, identity, settings, Role.WRITE
+    )
+    if (
+        my_role is not None
+        and not identity.has_any_role(settings.admin_roles)
+        and project_roles(project.name)[my_role] not in identity.roles
+    ):
+        # The job acts with this token's roles (token exchange can't add any).
+        raise APIError(
+            status.HTTP_403_FORBIDDEN,
+            f"Your access token doesn't carry your {my_role.value} role in "
+            f"'{project.name}', so the build would go without it. Get a new token "
+            "and retry.",
+            code="token_refresh_required",
+        )
+    if store is None or kube is None or delegation is None or sealer is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="Tiles aren't configured"
+        )
+    record = _layer(session, project, dataset)
+    snapshot = _snapshot(_require_tables(tables), identity, project, my_role, record)
+    going = _builds(session, record, ACTIVE).first()
+    if going is not None:
+        _sync(session, kube, going)
+        if going.status in ACTIVE:
+            response.status_code = status.HTTP_202_ACCEPTED
+            return _out(going, snapshot)
+    built = latest_built(session, record)
+    if built is not None and snapshot is not None and built.snapshot_id == snapshot:
+        return _out(built, snapshot)
+    if snapshot is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail=f"'{record.name}' has no rows to tile yet"
+        )
+    try:
+        job = start_job(
+            session, settings, kube, delegation, sealer,
+            kind="tiles", project=project,
+            caller=identity.subject, caller_token=identity.token,
+            caller_session=identity.session_id,
+        )  # fmt: skip
+    except JobRefused as exc:
+        session.rollback()
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except DelegationError as exc:
+        session.rollback()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            detail="Couldn't get a token for the job to act as you; sign in again and retry",
+        ) from exc
+    except KubeError as exc:
+        session.rollback()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, detail="Couldn't start the build's job"
+        ) from exc
+    build_id = uuid.uuid4()
+    build = LayerTiles(
+        id=build_id,
+        dataset_id=record.id,
+        job_id=job.id,
+        status=job.status.value,
+        object_key=object_key(project, record, build_id),
+        created_by=identity.subject,
+    )
+    session.add(build)
+    session.commit()
+    session.refresh(build)
+    response.status_code = status.HTTP_202_ACCEPTED
+    return _out(build, snapshot)
+
+
+@router.get(
+    "/{dataset}/tiles",
+    operation_id="get_layer_tiles",
+    response_model=TilesBuildOut,
+    responses=_errors(401, 403, 404, 503),
+)
+def get_layer_tiles(
+    name: ProjectName,
+    dataset: DatasetName,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    tables: TablesDep,
+    kube: KubeDep,
+) -> TilesBuildOut:
+    """The layer's latest tiles build: going, failed (with why), or done, and whether
+    it's of the table's current snapshot. 404 if none was ever started."""
+    project, my_role = _authorize_dataset_op(
+        session, name, identity, settings, Role.READ
+    )
+    record = _layer(session, project, dataset)
+    build = _builds(session, record).first()
+    if build is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No tiles build yet")
+    if build.status in ACTIVE:
+        _sync(session, kube, build)
+    snapshot = _snapshot(_require_tables(tables), identity, project, my_role, record)
+    return _out(build, snapshot)
+
+
+def _range(header: str | None, size: int) -> tuple[int, int] | None:
+    """The first and last byte a ``Range`` header asks for, or None for the whole."""
+    if not header:
+        return None
+    found = _RANGE.match(header.strip())
+    if found is None:
+        return None  # not a single byte range: the whole archive
+    first, last = found.groups()
+    if first == "":
+        if last == "" or int(last) == 0:
+            raise HTTPException(status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE)
+        return max(0, size - int(last)), size - 1
+    start = int(first)
+    end = min(int(last), size - 1) if last else size - 1
+    if start >= size or end < start:
+        raise HTTPException(
+            status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+            headers={"Content-Range": f"bytes */{size}"},
+        )
+    return start, end
+
+
+@router.get(
+    "/{dataset}/tiles.pmtiles",
+    operation_id="read_layer_tiles",
+    response_class=Response,
+    responses={
+        **_errors(401, 403, 404, 503),
+        416: {"description": "The Range is outside the archive"},
+        200: {"content": {PMTILES: {}}, "description": "The whole archive"},
+        206: {"content": {PMTILES: {}}, "description": "The bytes the Range asks for"},
+    },
+)
+def read_layer_tiles(
+    name: ProjectName,
+    dataset: DatasetName,
+    request: Request,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    store: TilesDep,
+    range_: Annotated[str | None, Header(alias="Range")] = None,
+) -> Response:
+    """The layer's vector tiles, a PMTiles archive, to anyone who can read the layer:
+    whole, or the bytes a `Range` asks for (maps read it so, with MapLibre and the
+    `pmtiles` library). The ETag is the build; 404 until tiles are built."""
+    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    if store is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="Tiles aren't configured"
+        )
+    record = _layer(session, project, dataset)
+    build = latest_built(session, record)
+    if build is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            detail=f"'{record.name}' has no tiles yet: build them with PUT …/tiles",
+        )
+    etag = f'"{build.id}"'
+    headers = {"ETag": etag, "Cache-Control": CACHE, "Accept-Ranges": "bytes"}
+    if request.headers.get("If-None-Match") == etag:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    try:
+        size = store.size(build.object_key)
+    except StagedMissing as exc:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, detail=f"'{record.name}''s tiles are missing"
+        ) from exc
+    wanted = _range(range_, size)
+    first, last = wanted if wanted is not None else (0, size - 1)
+    with store.open(build.object_key) as f:
+        f.seek(first)
+        body = f.read(last - first + 1)
+    if wanted is None:
+        return Response(body, media_type=PMTILES, headers=headers)
+    headers["Content-Range"] = f"bytes {first}-{last}/{size}"
+    return Response(
+        body, status_code=status.HTTP_206_PARTIAL_CONTENT, media_type=PMTILES,
+        headers=headers,
+    )  # fmt: skip

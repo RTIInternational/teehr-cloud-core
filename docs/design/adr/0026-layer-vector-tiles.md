@@ -52,15 +52,20 @@ read check.
      or returns at once if the tiles are already of the table's current snapshot. Platform flows
      that write public layers call it after their writes, as they call the inventory endpoint
      (ADR-0023). Writes through `POST …/data` don't build: the next `PUT` does.
-- **Recorded:** the layer's metadata gains `tiles: {snapshot, features, bytes, built_at}`. A new
-  archive replaces the old one; the old file is deleted after the record names the new one.
+- **Recorded:** each build is a row (`layer_tiles`: job, status, snapshot, features, size,
+  error); the layer's metadata gains `tiles: {snapshot_id, features, bytes, built_at}` from
+  its latest succeeded build.
 
 ### Storing
 
-In the control plane's bucket (today's staging bucket, under a `tiles/` prefix with no expiry
-rule), at `tiles/<project id>/<dataset id>/<snapshot>.pmtiles`. Not in the warehouse: Polaris
-vends credentials for tables, not for loose files, and table maintenance deletes files it doesn't
-know under table locations. Deleting a layer, or its project, deletes its tiles.
+In a **bucket of their own** (`controlPlane.tilesBucket`; Terraform output
+`layer_tiles_bucket`), at `<project id>/<dataset id>/<build id>.pmtiles`, reached like
+upload staging (the control plane's role on AWS, RustFS's `tiles` bucket on KinD). Not the
+staging bucket: its lifecycle rule expires every object after days, and upload keys share no
+prefix a rule could leave out. Not the warehouse: Polaris vends credentials for tables, not
+for loose files, and table maintenance deletes files it doesn't know under table locations.
+The tiles bucket has no expiry. Deleting a layer, or its project, deletes its tiles; a new
+build's archive replaces the old one (deleted once the new one is recorded).
 
 ### Serving
 

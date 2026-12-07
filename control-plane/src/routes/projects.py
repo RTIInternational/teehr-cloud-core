@@ -61,7 +61,7 @@ from src.schemas import (
     ProjectUpdate,
     ValidationErrorOut,
 )
-from src.staging import Staging, get_staging
+from src.staging import Staging, get_staging, get_tiles
 
 logger = logging.getLogger(__name__)
 
@@ -325,6 +325,7 @@ def delete_project(
     polaris: PolarisDep,
     keycloak: KeycloakDep,
     staging: Annotated[Staging | None, Depends(get_staging)],
+    tiles_store: Annotated[Staging | None, Depends(get_tiles)],
 ) -> Response:
     project, _ = _authorize(session, name, identity, settings, Role.ADMIN)
     if project.kind == ProjectKind.SYSTEM:
@@ -363,6 +364,12 @@ def delete_project(
             staging.delete_prefix(f"{project.name}/")
         except Exception:
             logger.warning("couldn't remove %s's staged uploads", project.name)
+    if tiles_store is not None:
+        # Its layers' tiles go with them; this catches any left behind.
+        try:
+            tiles_store.delete_prefix(f"{project.id}/")
+        except Exception:
+            logger.warning("couldn't remove %s's tiles", project.name)
     session.delete(project)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
