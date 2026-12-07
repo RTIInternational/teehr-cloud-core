@@ -71,7 +71,12 @@ def read_geo(
         if not names:
             raise GeoFileError("the file has no layers")
         if layer is not None and layer not in names:
-            raise GeoFileError(f"no layer '{layer}'; it has: {', '.join(names)}")
+            if len(names) > 1:
+                raise GeoFileError(f"no layer '{layer}'; it has: {', '.join(names)}")
+            # A single-layer file (GeoJSON, FlatGeobuf, ...) names its layer after
+            # the file, which isn't the same where it's inspected (the upload's name)
+            # and where it's loaded (a temporary file): it's that layer either way.
+            layer = names[0]
         layer = layer or names[0]
         info = pyogrio.read_info(source, layer=layer)
         meta, table = pyogrio.read_arrow(source, layer=layer, max_features=max_features)
