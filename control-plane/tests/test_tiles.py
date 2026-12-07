@@ -107,6 +107,9 @@ def test_build_serve_and_rebuild(client, tables, jobs, store, monkeypatch):  # n
     assert shown["snapshot_id"] == SNAPSHOT and shown["bytes"] == len(ARCHIVE)
     current = client.put(url, headers=ALICE_NOW)  # current already: nothing starts
     assert current.status_code == 200 and len(kube.created) == 1
+    forced = client.put(f"{url}?force=true", headers=ALICE_NOW)
+    assert forced.status_code == 202 and len(kube.created) == 2
+    run_tiles_job(client, kube, store, monkeypatch)
 
     whole = client.get(f"{url}.pmtiles", headers=ALICE)
     assert whole.status_code == 200 and whole.content == ARCHIVE
@@ -128,7 +131,7 @@ def test_build_serve_and_rebuild(client, tables, jobs, store, monkeypatch):  # n
     assert client.get(url, headers=ALICE).json()["current"] is False
     first_key = next(iter(store.objects))
     assert (
-        client.put(url, headers=ALICE_NOW).status_code == 202 and len(kube.created) == 2
+        client.put(url, headers=ALICE_NOW).status_code == 202 and len(kube.created) == 3
     )
     run_tiles_job(client, kube, store, monkeypatch)
     assert first_key in store.deleted and len(store.objects) == 1  # the old one goes
@@ -149,15 +152,14 @@ def test_without_a_tiles_bucket(client, tables, jobs):  # noqa: F811
     assert client.put(f"{DATASETS}/gauges/tiles", headers=ALICE_NOW).status_code == 503
 
 
-def test_features_keep_attributes_as_tippecanoe_takes_them():
+def test_features_carry_their_key_and_name():
     table = rows()
     table = table.set_column(
         2, "geometry", pa.array([table["geometry"][0].as_py(), None], pa.binary())
     )
     out = tiles_job.features(table)
     assert out.num_rows == 1  # rows without geometry aren't features
-    assert out.column_names == ["location_key", "name", "area_km2", "since", "geometry"]
-    assert out["since"].type == pa.string() and out["since"][0].as_py() == "1930-01-01"
+    assert out.column_names == ["location_key", "name", "geometry"]
 
 
 def test_geometry_kinds():

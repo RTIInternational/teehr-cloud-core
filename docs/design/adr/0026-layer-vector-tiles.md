@@ -37,7 +37,9 @@ read check.
 ### Building
 
 - **What:** every layer with geometry, from one snapshot of its table: geometry in EPSG:4326, and
-  every attribute (so a map can join results to features by `location_key` and label them).
+  each feature's `location_key` and `name` only (a map joins results to features by the key and
+  shows the name). Other attributes stay in the table: in every tile at every zoom, the USGS
+  gages' 80 attributes made a 59 MB archive.
   tippecanoe options by geometry type, as VeriRace's: points all kept (`-r1`); lines and polygons
   thinned or coalesced where a tile is too big, shared polygon borders simplified alike; the
   deepest zoom guessed from feature spacing, with a floor (12 points, 10 lines, 8 polygons).

@@ -10238,7 +10238,7 @@
         ]
       },
       "put": {
-        "description": "Build the layer's vector tiles from its table now (write role): 202 with the\nbuild, polled with `GET \u2026/tiles`. When they're already of the table's current\nsnapshot, nothing starts (200); when a build is going, that one is returned (202).",
+        "description": "Build the layer's vector tiles from its table now (write role): 202 with the\nbuild, polled with `GET \u2026/tiles`. When they're already of the table's current\nsnapshot, nothing starts (200) unless `force` (after a change to how tiles are\nbuilt); when a build is going, that one is returned (202).",
         "operationId": "build_layer_tiles",
         "parameters": [
           {
@@ -10263,6 +10263,18 @@
               "pattern": "^[a-z][a-z0-9_]{0,59}$",
               "title": "Dataset",
               "type": "string"
+            }
+          },
+          {
+            "description": "Build even if the tiles are of the current snapshot",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Build even if the tiles are of the current snapshot",
+              "title": "Force",
+              "type": "boolean"
             }
           }
         ],
