@@ -210,7 +210,8 @@ def validate_dashboard(
 ):
     """Check a spec against the schema and the project's evaluations and runs, as
     saving would (200 either way), and say which run each evaluation would show, so
-    an editor can preview a spec before it's saved. Needs the read role."""
+    an editor can preview a spec before it's saved. Warnings name columns and levels
+    the spec uses that those runs' results don't have. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
     try:
         parsed = load_dashboard(spec)
@@ -230,6 +231,7 @@ def validate_dashboard(
         for r in runs
         if r.run_id is None
     ]
+    warnings += dashboards.check_columns(session, project, parsed, runs)
     return DashboardCheckOut(
         valid=True, errors=[], warnings=warnings, sources=_sources(runs)
     )

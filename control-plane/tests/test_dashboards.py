@@ -17,6 +17,7 @@ from tests.test_provisioning_api import create
 from tests.test_runs import lake as lake  # noqa: F401  (fixture)
 from tests.test_runs import run_once, saved
 from tests.test_runs_plan import datasets as datasets  # noqa: F401  (fixture)
+from tests.test_runs_plan import spec
 from tests.test_uploads import staging as staging  # noqa: F401  (fixture)
 
 BASE = "/v1/projects/flood"
@@ -314,7 +315,12 @@ def test_save_and_read_dashboards(client, lake, jobs, tables):  # noqa: F811
     checked = client.post(
         f"{BASE}/dashboards/validate", json=dashboard(), headers=ALICE
     ).json()
-    assert checked["warnings"] == [] and checked["sources"][0]["run_id"] == run_id
+    # The metric variable offers KGE, which this evaluation doesn't compute.
+    assert checked["warnings"] == [
+        "panel 'by_gage': column 'kling_gupta_efficiency' isn't a column of 'e''s "
+        f"results (run {run_id[:8]})"
+    ]
+    assert checked["sources"][0]["run_id"] == run_id
 
     pinned = dashboard()
     pinned["panels"][0]["source"]["run"] = run_id
@@ -334,6 +340,51 @@ def test_save_and_read_dashboards(client, lake, jobs, tables):  # noqa: F811
     ]
     assert client.delete(URL, headers=ALICE).status_code == 204
     assert client.get(URL, headers=ALICE).status_code == 404
+
+
+def test_validating_checks_columns_and_levels(client, lake, jobs, tables):  # noqa: F811
+    kube, _ = jobs
+    body = spec()
+    body["aggregate"][0]["group_by"] = ["primary_series_key"]
+    body["aggregate"][0]["rollup"] = ["secondary_dataset"]
+    saved(client, body)
+    check = dashboard(
+        variables={
+            "gage": {"from": {"evaluation": "e", "column": "primary_seires_key"}},
+            "metric": {"options": ["rmse", "nse"]},
+        },
+        panels=[
+            _panel(
+                id="typo",
+                columns=["primary_series_key", "rmse_typo"],
+                where={"grouping": "secondary_dataset", "flow": "high"},
+            ),
+            _panel(
+                id="level",
+                where={"grouping": ["all", "lead_time_bin"]},
+                sort={"$metric": "desc"},
+                layout={"x": 4, "y": 0, "w": 4, "h": 4},
+            ),
+        ],
+    )
+    url = f"{BASE}/dashboards/validate"
+    before = client.post(url, json=check, headers=ALICE).json()
+    assert before["valid"] and before["warnings"] == [
+        "evaluation 'e' has no succeeded run yet: its panels will be empty"
+    ]  # nothing to check columns against yet
+
+    run_once(client, kube)
+    after = client.post(url, json=check, headers=ALICE).json()
+    run_id = after["sources"][0]["run_id"][:8]
+    assert after["valid"]
+    assert after["warnings"] == [
+        f"variable 'gage': column 'primary_seires_key' isn't a column of 'e''s results "
+        f"(run {run_id})",
+        f"panel 'typo': column 'rmse_typo' isn't a column of 'e''s results (run {run_id})",
+        f"panel 'typo': filter column 'flow' isn't a column of 'e''s results (run {run_id})",
+        "panel 'level': grouping 'lead_time_bin' isn't one of 'e''s levels "
+        "(secondary_dataset, all)",
+    ]
 
 
 def test_readers_read_dashboards_and_writers_change_them(client, lake, jobs, tables):  # noqa: F811

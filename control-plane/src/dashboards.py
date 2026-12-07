@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.dashboard_spec import (
+    VARIABLE,
     DashboardSpec,
     EvaluationSource,
     load_dashboard,
@@ -25,6 +26,7 @@ from src.dashboard_spec import (
 )
 from src.models import (
     Dashboard,
+    Dataset,
     Evaluation,
     EvaluationVersion,
     JobStatus,
@@ -221,3 +223,139 @@ def dashboards_using(
         elif evaluation in spec.evaluations():
             used.append(DashboardUse(d.name, spec.title))
     return used
+
+
+@dataclass(frozen=True)
+class _Results:
+    """What a run's results hold: its columns, and its levels (``grouping`` values;
+    None when the evaluation doesn't stack levels)."""
+
+    evaluation: str
+    run_id: uuid.UUID
+    columns: frozenset[str]
+    levels: tuple[str, ...] | None
+
+
+def _levels(spec: dict[str, Any]) -> tuple[str, ...] | None:
+    """The ``grouping`` values a spec's results carry: ``all`` and one per set of its
+    first stage's rollup or grouping sets (named by the set's last column)."""
+    stages = spec.get("aggregate") or []
+    first = stages[0] if stages and isinstance(stages[0], dict) else {}
+    rollup = first.get("rollup") or []
+    sets = (
+        [rollup[:i] for i in range(len(rollup), -1, -1)]
+        if rollup
+        else first.get("grouping_sets")
+    )
+    if not sets:
+        return None
+    return tuple(dict.fromkeys(s[-1] if s else "all" for s in sets))
+
+
+def _results(
+    session: Session, project: Project, evaluation: str, run_id: uuid.UUID
+) -> _Results | None:
+    """A run's results: columns from its results dataset's record, levels from the
+    spec version it ran (no table is read). None if either can't be found."""
+    run = session.get(Run, run_id)
+    name = ((run.task or {}) if run else {}).get("results_dataset")
+    dataset = (
+        session.scalar(
+            select(Dataset).where(
+                Dataset.project_id == project.id, Dataset.name == name
+            )
+        )
+        if name
+        else None
+    )
+    if run is None or dataset is None or not dataset.columns:
+        return None
+    version = (
+        session.get(EvaluationVersion, run.evaluation_version_id)
+        if run.evaluation_version_id
+        else None
+    )
+    columns = frozenset(c["name"] for c in dataset.columns if c.get("name"))
+    levels = _levels(version.spec) if version and "grouping" in columns else None
+    return _Results(evaluation, run.id, columns, levels)
+
+
+def check_columns(
+    session: Session, project: Project, spec: DashboardSpec, runs: list[SourceRun]
+) -> list[str]:
+    """Warnings for columns and levels a dashboard names that the results it would
+    show don't have: a typo, a metric the evaluation doesn't compute, a level it
+    doesn't make. Checked against each evaluation's latest succeeded run (or a
+    panel's pinned run); an evaluation with no succeeded run isn't checked.
+
+    A variable used where a column goes is checked by its options."""
+    latest = {r.evaluation: r.run_id for r in runs if r.run_id is not None}
+    cache: dict[uuid.UUID, _Results | None] = {}
+
+    def results(evaluation: str, run_id: uuid.UUID | None) -> _Results | None:
+        if run_id is None:
+            return None
+        if run_id not in cache:
+            cache[run_id] = _results(session, project, evaluation, run_id)
+        return cache[run_id]
+
+    def names(value: str) -> list[str]:
+        """The columns ``value`` stands for: itself, or a variable's options."""
+        whole = VARIABLE.fullmatch(value)
+        if whole is None:
+            return [] if "$" in value else [value]
+        variable = spec.variables.get(whole.group(1))
+        return list(variable.options or []) if variable else []
+
+    out: list[str] = []
+
+    def check(where: str, held: _Results, wanted: list[str], what: str) -> None:
+        for column in wanted:
+            for name in names(column):
+                if name not in held.columns:
+                    out.append(
+                        f"{where}: {what} {name!r} isn't a column of "
+                        f"{held.evaluation!r}'s results (run {str(held.run_id)[:8]})"
+                    )
+
+    def check_levels(where: str, held: _Results, value: Any) -> None:
+        if held.levels is None:
+            return
+        values = value if isinstance(value, list) else [value]
+        for v in values:
+            for level in names(v) if isinstance(v, str) else []:
+                if level not in held.levels:
+                    out.append(
+                        f"{where}: grouping {level!r} isn't one of "
+                        f"{held.evaluation!r}'s levels ({', '.join(held.levels)})"
+                    )
+
+    for name, variable in spec.variables.items():
+        source = variable.from_
+        held = source and results(source.evaluation, latest.get(source.evaluation))
+        if source is None or held is None:
+            continue
+        where = f"variable {name!r}"
+        check(where, held, [source.column, *source.where], "column")
+        if "grouping" in source.where:
+            check_levels(where, held, source.where["grouping"])
+
+    for panel in spec.panels:
+        source = panel.source
+        if not isinstance(source, EvaluationSource):
+            continue
+        held = results(source.evaluation, source.run or latest.get(source.evaluation))
+        if held is None:
+            continue
+        where = f"panel {panel.id!r}"
+        y = panel.y if isinstance(panel.y, list) else [panel.y] if panel.y else []
+        wanted = [c for c in (panel.x, panel.series, panel.color) if c] + y
+        wanted += list(panel.columns or []) + list(panel.sort or {})
+        wanted += list(panel.over or [])
+        if panel.value is not None:
+            wanted += [panel.value.column, *(panel.value.over or [])]
+        check(where, held, wanted, "column")
+        check(where, held, list(panel.where), "filter column")
+        if "grouping" in panel.where:
+            check_levels(where, held, panel.where["grouping"])
+    return out
