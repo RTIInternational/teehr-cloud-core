@@ -1,7 +1,7 @@
 """Building a layer's vector tiles in a job (ADR-0026).
 
 The job reads the layer as its caller, at one snapshot, writes its features (geometry
-in EPSG:4326, as layers store it, and every attribute) to a FlatGeobuf file, and runs
+in EPSG:4326, as layers store it, with each one's key and name) to a FlatGeobuf file, and runs
 tippecanoe on it, which cuts the features into tiles per zoom, simplifying and thinning
 them where a tile would be too big. The archive goes to the presigned URL the control
 plane gave, so the job never holds bucket credentials. tippecanoe's options per
@@ -21,7 +21,6 @@ import pyarrow.compute as pc
 import pyogrio
 import shapely
 
-from src.dataset_types import BBOX
 from src.jobs import run as runs
 from src.jobs.grant import GrantClient, LoadFailed
 from src.jobs.reads import Read
@@ -29,9 +28,11 @@ from src.jobs.reads import Read
 log = logging.getLogger(__name__)
 
 TIPPECANOE = "tippecanoe"
-#: Attribute types written as they are; others (dates, times, lists) become text.
-_PLAIN = (pa.types.is_string, pa.types.is_large_string, pa.types.is_boolean,
-          pa.types.is_integer, pa.types.is_floating)  # fmt: skip
+#: What each feature carries: a map joins results to features by the key and shows the
+#: name. A layer's other attributes stay in its table (read with `…/data`): in every
+#: tile at every zoom they'd make the archive many times bigger (the USGS gages' 80
+#: attributes took it from a few MB to 59).
+ATTRIBUTES = ("location_key", "name")
 #: tippecanoe options by geometry: every point kept; lines and polygons thinned where a
 #: tile would be too big, densest first, adding zooms rather than dropping features;
 #: shared polygon borders simplified alike, so neighbours still meet. The deepest zoom
@@ -62,19 +63,11 @@ def geometry_kind(geometry: pa.Array) -> str:
 
 
 def features(table: pa.Table) -> pa.Table:
-    """The layer's rows with geometry, as tippecanoe takes them: the geometry and every
-    attribute (not the bbox columns), attributes of other types as text."""
+    """The layer's rows with geometry, as tippecanoe takes them: each feature's key and
+    name (:data:`ATTRIBUTES`) and its geometry."""
     table = table.filter(pc.is_valid(table["geometry"]))
-    columns = {}
-    for field in table.schema:
-        if field.name == "geometry" or field.name in BBOX:
-            continue
-        plain = any(test(field.type) for test in _PLAIN)
-        columns[field.name] = (
-            table[field.name] if plain else pc.cast(table[field.name], pa.string())
-        )
-    columns["geometry"] = table["geometry"]
-    return pa.table(columns)
+    kept = [c for c in ATTRIBUTES if c in table.column_names]
+    return table.select([*kept, "geometry"])
 
 
 def tippecanoe(source: Path, out: Path, layer: str, kind: str) -> None:
