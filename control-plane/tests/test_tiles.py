@@ -182,3 +182,66 @@ def test_a_token_without_the_project_role_is_refused(client, tables, jobs, store
     tables.snapshot = SNAPSHOT
     resp = client.put(f"{DATASETS}/gauges/tiles", headers=ALICE)
     assert resp.status_code == 403 and resp.json()["code"] == "token_refresh_required"
+
+
+# --- built by a layer's load ----------------------------------------------------------
+
+
+def stand_ins(store, monkeypatch, fail=False):
+    """The job's warehouse, tippecanoe and presigned PUT, as in run_tiles_job."""
+    monkeypatch.setattr("src.jobs.run.open_warehouse", lambda c, t: Warehouse())
+
+    def built(source, out, layer_name, kind):
+        if fail:
+            raise LoadFailed(["tippecanoe failed: out of memory"])
+        out.write_bytes(ARCHIVE)
+
+    monkeypatch.setattr(tiles_job, "tippecanoe", built)
+
+    def put_file(self, url, path):
+        key = url.split("staging.internal/", 1)[1].split("?", 1)[0]
+        store.objects[key] = path.read_bytes()
+
+    monkeypatch.setattr(GrantClient, "put_file", put_file)
+
+
+def load_gauges(client, staging, jobs):  # noqa: F811
+    from tests.test_geo_uploads import geo_bytes, inspect, load, upload
+
+    upload_id = upload(client, staging, "g.geojson", geo_bytes("geojson"))
+    inspect(client, upload_id)
+    return load(client, staging, jobs, upload_id, {"dataset": {"name": "gauges"}})
+
+
+def test_a_layer_load_builds_its_tiles(
+    client, tables, staging, jobs, store, monkeypatch
+):  # noqa: F811
+    stand_ins(store, monkeypatch)
+    result, status = load_gauges(client, staging, jobs)
+    assert status["status"] == "succeeded", status
+    assert result["tiles"] == {"built": True, "features": 2, "bytes": len(ARCHIVE)}
+    build = client.get(f"{DATASETS}/gauges/tiles", headers=ALICE).json()
+    assert build["status"] == "succeeded" and build["features"] == 2
+    served = client.get(f"{DATASETS}/gauges/tiles.pmtiles", headers=ALICE)
+    assert served.content == ARCHIVE
+
+
+def test_a_failed_build_doesnt_fail_the_load(
+    client, tables, staging, jobs, store, monkeypatch
+):  # noqa: F811
+    stand_ins(store, monkeypatch, fail=True)
+    result, status = load_gauges(client, staging, jobs)
+    assert status["status"] == "succeeded", status
+    assert (
+        result["tiles"]["built"] is False and "out of memory" in result["tiles"]["why"]
+    )
+    build = client.get(f"{DATASETS}/gauges/tiles", headers=ALICE).json()
+    assert build["status"] == "failed" and "out of memory" in build["error"]
+    assert store.objects == {}
+
+
+def test_without_tiles_a_load_says_so(client, tables, staging, jobs):  # noqa: F811
+    app.dependency_overrides[get_tiles] = lambda: None
+    result, status = load_gauges(client, staging, jobs)
+    assert status["status"] == "succeeded"
+    assert result["tiles"] == {"built": False, "why": "tiles aren't configured"}

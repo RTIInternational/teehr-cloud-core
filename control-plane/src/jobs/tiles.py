@@ -15,6 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import httpx
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyogrio
@@ -87,10 +88,12 @@ def tippecanoe(source: Path, out: Path, layer: str, kind: str) -> None:
         raise LoadFailed([f"tippecanoe failed: {done.stderr.strip()[-2000:]}"])
 
 
-def build_tiles(client: GrantClient, task: dict) -> dict:
-    """Build the layer's tiles; returns the snapshot they're of, features and size."""
+def build_archive(
+    client: GrantClient, task: dict, layer: dict, upload_url: str
+) -> dict:
+    """Build ``layer``'s tiles and upload them; returns the snapshot they're of,
+    their features and size."""
     started = time.perf_counter()
-    spec, layer = task["tiles"], task["tiles"]["layer"]
     wh = runs.open_warehouse(client, task)
     try:
         table = wh.read(Read(layer["project"], layer["name"], layer["columns"]))
@@ -112,8 +115,36 @@ def build_tiles(client: GrantClient, task: dict) -> dict:
         tippecanoe(source, out, layer["name"], kind)
         size = out.stat().st_size
         log.info("built %s's tiles: %.1f MB", layer["name"], size / 1e6)
-        client.put_file(spec["upload_url"], out)
+        client.put_file(upload_url, out)
     seconds = round(time.perf_counter() - started, 1)
     log.info("uploaded %s's tiles (%.1fs)", layer["name"], seconds)
     return {"snapshot_id": snapshot, "features": rows.num_rows, "bytes": size,
             "kind": kind, "seconds": seconds}  # fmt: skip
+
+
+def build_tiles(client: GrantClient, task: dict) -> dict:
+    """A tiles job: build the layer its task names."""
+    spec = task["tiles"]
+    return build_archive(client, task, spec["layer"], spec["upload_url"])
+
+
+def tiles_after_load(client: GrantClient, task: dict, dataset: str) -> dict:
+    """A load that wrote a layer builds its tiles too. A failed build doesn't fail the
+    load: it's recorded on the build (and here), and `PUT …/tiles` can try again.
+    Returns what the load reports about them."""
+    try:
+        started = client.start_tiles(dataset)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 503:
+            log.info("tiles aren't configured: none built for %s", dataset)
+            return {"built": False, "why": "tiles aren't configured"}
+        raise
+    try:
+        result = build_archive(client, task, started["layer"], started["upload_url"])
+    except Exception as exc:  # noqa: BLE001 - the load stands without tiles
+        why = str(exc)[:2000]
+        log.warning("built no tiles for %s: %s", dataset, why)
+        client.finish_tiles(started["id"], "failed", error=why)
+        return {"built": False, "why": why}
+    client.finish_tiles(started["id"], "succeeded", result=result)
+    return {"built": True, "features": result["features"], "bytes": result["bytes"]}
