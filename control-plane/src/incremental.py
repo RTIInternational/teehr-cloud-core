@@ -8,9 +8,11 @@ recompute only the months whose inputs changed and merge them with the rest:
   pins, with the state the last run with state recorded (``result.input_states``:
   ADR-0019, ``teehr_core.warehouse.changes``), whoever wrote them, however much
   history was expired since. A timeseries
-  gives the months of value_time its changed files span; a series table that only
-  gained series changes nothing by itself; any other change (to a series table,
-  crosswalk or layer), or a state that can't be told, makes the run a full one.
+  gives the months of value_time its changed files span. Series tables count only
+  for specs that read them (pairing on a series attribute, attribute and within
+  fields: ``jobs.run.reads_series``), and then one that only gained series changes
+  nothing by itself. Any other change (to a series table such a spec reads, a
+  crosswalk or a layer), or a state that can't be told, makes the run a full one.
   Here, the API decides what doesn't need the warehouse and passes those states;
 - what a month's pairs depend on: that month's rows; with a persistence input also
   the observations up to its reach before (``max_age`` plus the longest lead), and

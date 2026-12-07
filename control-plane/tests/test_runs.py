@@ -694,6 +694,33 @@ def test_only_properties_the_engine_reads_make_a_run_full(client, lake, jobs, ta
     assert (full["mode"], full["why"]) == ("full", "the datasets it reads changed")
 
 
+def test_series_tables_count_only_when_the_spec_reads_them(client, lake, jobs, tables):  # noqa: F811
+    kube, _ = jobs
+    body = spec()  # paired through the crosswalk: no series attribute read
+    body["aggregate"][0]["metrics"] = ["count", "rmse"]
+    saved(client, body)
+    run_once(client, kube)
+
+    def rewrite_series():  # as table maintenance does: the same rows, new files
+        same = lake.data[("flood", "usgs_obs_series")]
+        lake.fake.write("t", "flood", "usgs_obs_series", same, "overwrite")
+
+    rewrite_series()
+    again = run_once(client, kube)
+    assert (again["mode"], again["months"]) == ("incremental", []), again.get("why")
+    assert "flood.usgs_obs_series" not in again["input_states"]
+
+    reads = spec(
+        fields=[{"name": "loc", "fn": "attribute", "attribute": "location_key"}]
+    )
+    reads["aggregate"][0]["metrics"] = ["count", "rmse"]
+    saved(client, reads)  # version 2: its first run is full
+    run_once(client, kube)
+    rewrite_series()
+    full = run_once(client, kube)
+    assert (full["mode"], full["why"]) == ("full", "'flood.usgs_obs_series' changed")
+
+
 def test_full_runs_when_asked_or_when_more_than_months_changed(client, lake, jobs):  # noqa: F811
     kube, _ = jobs
     body = spec()

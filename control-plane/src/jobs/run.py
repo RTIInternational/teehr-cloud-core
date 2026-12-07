@@ -447,7 +447,7 @@ class Inputs:
         what changed since (ADR-0019)."""
         return {
             f"{p}.{n}": self.wh.state(p, n)
-            for p, n, _, _ in input_tables(self.manifest)
+            for p, n, _, _ in tracked_tables(self.manifest, self.spec)
         }
 
 
@@ -928,6 +928,25 @@ def input_tables(manifest: dict) -> list[tuple[str, str, str, str | None]]:
     return list(out.values())
 
 
+def reads_series(spec: EvaluationSpec) -> bool:
+    """Whether results depend on the series tables' contents: pairing on a series
+    attribute, or a field from a series' attributes or location. Otherwise a run reads
+    them (each series' keys) but no change to them alters its results."""
+    return bool(spec.pair.on_attribute) or any(
+        isinstance(f, AttributeField | WithinField) for f in spec.fields
+    )
+
+
+def tracked_tables(
+    manifest: dict, spec: EvaluationSpec
+) -> list[tuple[str, str, str, str | None]]:
+    """The inputs whose changes a run looks for (ADR-0019): every one, but series
+    tables only when :func:`reads_series`. A crosswalk-paired spec's series table
+    can change (rewritten, gaining series) without changing its results."""
+    series = reads_series(spec)
+    return [t for t in input_tables(manifest) if t[2] != "series" or series]
+
+
 def changed_months(
     wh: Warehouse, manifest: dict, spec: EvaluationSpec, since: dict[str, dict | None]
 ) -> dict[str, list[str]]:
@@ -936,7 +955,7 @@ def changed_months(
     observations (ADR-0019). Raises ``_Full`` when more than months changed."""
     months: set[str] = set()
     observed: set[str] = set()
-    for project, name, what, ref in input_tables(manifest):
+    for project, name, what, ref in tracked_tables(manifest, spec):
         where = f"{project}.{name}"
         if not since.get(where):
             raise _Full(f"the last run didn't record '{where}''s state")
