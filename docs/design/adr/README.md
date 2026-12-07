@@ -47,6 +47,7 @@ superseded one is marked `Superseded by ADR-NNNN` rather than edited away.
 | [0022](0022-public-read.md) | Public read of system projects, per deployment, through a read-only service account | Proposed (2026-11-30) |
 | [0023](0023-series-inventory.md) | A series inventory per timeseries dataset, derived from the table by its changes | Proposed (2026-12-02) |
 | [0024](0024-mcp-server.md) | An MCP server for agents, in the SDK, run locally first and hosted later | Proposed (2026-12-06) |
+| [0025](0025-dashboards-read-shared-evaluations.md) | Dashboards can read the shared evaluations of system projects | Proposed (2026-12-07) |
 
 ## Phase 0 exit checklist
 
