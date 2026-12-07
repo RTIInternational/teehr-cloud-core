@@ -676,18 +676,20 @@ def _set_property(name, key, value):
         session.commit()
 
 
-def test_an_inventory_link_doesnt_make_a_run_full(client, lake, jobs, tables):  # noqa: F811
+def test_only_properties_the_engine_reads_make_a_run_full(client, lake, jobs, tables):  # noqa: F811
     kube, _ = jobs
     body = spec()
     body["aggregate"][0]["metrics"] = ["count", "rmse"]
     saved(client, body)
     run_once(client, kube)
 
+    # Descriptive properties (an inventory link, anything added later) change nothing.
     _set_property("usgs_obs", "inventory", "usgs_obs_inventory")
+    _set_property("usgs_obs", "something_new", "x")
     again = run_once(client, kube)
     assert again["mode"] == "incremental", again.get("why")
 
-    _set_property("usgs_obs", "something_new", "x")
+    _set_property("usgs_obs", "unit", "L/s")  # one the engine is given (was m3/s)
     full = run_once(client, kube)
     assert (full["mode"], full["why"]) == ("full", "the datasets it reads changed")
 

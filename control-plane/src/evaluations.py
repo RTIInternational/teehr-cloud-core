@@ -181,6 +181,17 @@ def manifest(
     }
 
 
+#: The dataset properties the engine is given (:func:`catalog_from`): what changes a run's
+#: results. Runs compare only these between versions of an input (``incremental``), so a
+#: property that only describes a dataset (its inventory, its source) doesn't make the next
+#: run full. A property the engine needs goes here, and nowhere else.
+ENGINE_PROPERTIES = ("role", "variable", "unit", "statistic", "period")
+
+
+def _engine(props: dict[str, Any]) -> dict[str, Any]:
+    return {k: props.get(k) for k in ENGINE_PROPERTIES}
+
+
 def catalog_from(
     manifest_: dict[str, Any],
     rows: dict[str, pa.Table] | None = None,
@@ -193,7 +204,7 @@ def catalog_from(
     rows, series_rows = rows or {}, series_rows or {}
     datasets = []
     for name, d in manifest_["datasets"].items():
-        props = d["properties"]
+        props = _engine(d["properties"])
         table = rows.get(name)
         if table is None:
             table = _empty(d["columns"])
