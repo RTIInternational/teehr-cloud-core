@@ -366,6 +366,20 @@ def test_count_is_the_rows_a_read_keeps_not_its_files(iceberg):
     assert iceberg.count(Read("p", "fcst", COLS, day, keys=["a1", "c0"])) == 2 * 12
 
 
+def test_keys_are_the_series_a_read_keeps(iceberg):
+    from src.jobs.reads import Read
+
+    day = "value_time < '2024-01-01T12:00:00Z'"
+    every = iceberg.keys(Read("p", "fcst", COLS, day))
+    assert len(every) == 3 * 3
+    assert iceberg.keys(Read("p", "fcst", COLS, "series_key IN ('a1', 'c0')")) == {
+        "a1",
+        "c0",
+    }
+    assert iceberg.keys(Read("p", "fcst", COLS, day, keys=["b2", "zz"])) == {"b2"}
+    assert iceberg.keys(Read("p", "fcst", COLS, "series_key = 'zz'")) == set()
+
+
 def test_new_tables_get_the_layout_defaults_and_writes_follow_them(
     tmp_path, monkeypatch
 ):

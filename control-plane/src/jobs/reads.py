@@ -274,6 +274,23 @@ class Warehouse:
 
     # -- reading ---------------------------------------------------------------------
 
+    def keys(self, read: Read) -> set[str]:
+        """The distinct ``read.key`` values among the rows ``read`` keeps: only the key
+        column and the filter's are read (a run narrows its series with this)."""
+        table, tasks = self._files(read)
+        ref = f"{read.project}.{read.name}"
+        if not tasks:
+            return set()
+        if any(task.delete_files for task in tasks):
+            self._tally(ref, tasks)
+            _, snapshot = self.table(read.project, read.name)
+            scan = table.scan(row_filter=self._pushdown(read), snapshot_id=snapshot)
+            rows = self._read_with_deletes(read, scan.to_arrow())
+            return {str(k) for k in rows[read.key].to_pylist() if k is not None}
+        self._tally(ref, tasks, self._groups_read(tasks, read))
+        sql = f"SELECT DISTINCT {q(read.key)} FROM {self._source(tasks)}{self._where(read)}"
+        return {str(k) for (k,) in self._con.execute(sql).fetchall() if k is not None}
+
     def read(self, read: Read) -> pa.Table:
         """The rows ``read`` keeps, as Arrow."""
         table, tasks = self._files(read)

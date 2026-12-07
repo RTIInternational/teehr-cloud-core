@@ -293,13 +293,43 @@ class Inputs:
     def _find_keys(self) -> list[str] | None:
         if self.relation:
             rel = self._dataset_whole(self.relation)
-            return sorted({str(k) for k in rel[self.obs_col].to_pylist()})
-        if self.spec.pair.on_attribute:
+            keys = {str(k) for k in rel[self.obs_col].to_pylist()}
+        elif self.spec.pair.on_attribute:
             obs = self._series_whole(self.spec.inputs.primary.dataset)
-            return (
-                sorted({str(k) for k in obs["series_key"].to_pylist()}) if obs else None
-            )
-        return None
+            if obs is None:
+                return None
+            keys = {str(k) for k in obs["series_key"].to_pylist()}
+        else:
+            return None
+        kept = self._filtered_keys()
+        return sorted(keys if kept is None else keys & kept)
+
+    def _filtered_keys(self) -> set[str] | None:
+        """When the observed input has a filter, the observed series with rows it keeps
+        (None: no filter, or the observations are needed whole). A series without them
+        can't pair, so the run neither shards it nor reads its linked predicted series:
+        a spec filtered to a few gages reads only theirs, not every series the
+        crosswalk links. Not when an input is generated from the observations
+        (persistence, climatology), which read them for their own sake."""
+        ref = self.spec.inputs.primary.dataset
+        d = self.manifest["datasets"].get(ref)
+        generated = any(
+            isinstance(s, GeneratedInput) for s in self.spec.inputs.secondary
+        )
+        if (
+            not self.filters.get(ref)
+            or d is None
+            or d["kind"] != "timeseries"
+            or generated
+        ):
+            return None
+        kept = self.wh.keys(
+            Read(d["project"], d["name"], d["columns"], self._where(ref))
+        )
+        if not kept:
+            return None  # nothing to narrow to: the run goes on as it would unfiltered
+        log.info("the observed input's filter keeps %d series", len(kept))
+        return kept
 
     def predicted_rows(self) -> int:
         """Rows of the predicted datasets the run reads: its window's, of the series
