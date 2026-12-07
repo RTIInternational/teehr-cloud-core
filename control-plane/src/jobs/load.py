@@ -479,7 +479,12 @@ def register_other(client: GrantClient, project: str, dataset: dict, mapping: di
 
 
 def load_other(
-    client: GrantClient, tables: Tables, project: str, upload: dict, data
+    client: GrantClient,
+    tables: Tables,
+    project: str,
+    upload: dict,
+    data,
+    task: dict | None = None,
 ) -> dict:
     """Load a layer or crosswalk upload."""
     mapping, dataset = upload["mapping"], upload["dataset"]
@@ -502,7 +507,12 @@ def load_other(
         if kind == "layer"
         else write_crosswalk(client, tables, project, dataset["name"], typed)
     )
-    return {"dataset": dataset["name"], "created": created, **written}
+    out = {"dataset": dataset["name"], "created": created, **written}
+    if kind == "layer" and task is not None:
+        from src.jobs.tiles import tiles_after_load  # (it reads as runs do)
+
+        out["tiles"] = tiles_after_load(client, task, dataset["name"])
+    return out
 
 
 def load_upload(client: GrantClient, task: dict) -> dict:
@@ -520,7 +530,7 @@ def load_upload(client: GrantClient, task: dict) -> dict:
              data.num_columns)  # fmt: skip
     tables = open_tables(task)
     if dataset.get("kind", "timeseries") != "timeseries":
-        return load_other(client, tables, project, upload, data)
+        return load_other(client, tables, project, upload, data, task)
     data = parse_times(data, mapping)
     mapped = (
         unpivot(data, mapping)

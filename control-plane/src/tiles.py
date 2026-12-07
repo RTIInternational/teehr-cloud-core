@@ -41,28 +41,39 @@ def record_finish(
     result: dict | None,
     error: str | None,
 ) -> None:
-    """A tiles job's outcome, on its build: the archive's snapshot, features and size,
-    and on the layer (its tiles). Older archives of the layer go."""
+    """A tiles job's outcome, on its build (see :func:`finish_build`)."""
     build = session.scalar(select(LayerTiles).where(LayerTiles.job_id == job.id))
-    if build is None:
-        return
-    build.status = job.status.value
-    build.error, build.finished_at = error, job.finished_at or datetime.now(UTC)
-    if not ok or not result:
+    if build is not None:
+        finish_build(session, store, build, job.status.value, result, error)
+
+
+def finish_build(
+    session: Session,
+    store: Staging | None,
+    build: LayerTiles,
+    status: str,
+    result: dict | None,
+    error: str | None,
+) -> None:
+    """A build's outcome: the archive's snapshot, features and size, and on the layer
+    (its tiles). Older archives of the layer go."""
+    build.status, build.error = status, error
+    build.finished_at = datetime.now(UTC)
+    if status != JobStatus.SUCCEEDED.value or not result:
         return
     build.snapshot_id = result.get("snapshot_id")
     build.features, build.bytes = result.get("features"), result.get("bytes")
     layer = session.get(Dataset, build.dataset_id)
-    if layer is not None:
-        layer.properties = {
-            **(layer.properties or {}),
-            "tiles": {
-                "snapshot_id": build.snapshot_id, "features": build.features,
-                "bytes": build.bytes, "built_at": build.finished_at.isoformat(),
-            },
-        }  # fmt: skip
-    older = _builds(session, layer, (JobStatus.SUCCEEDED.value,)) if layer else []
-    for other in older:
+    if layer is None:
+        return
+    layer.properties = {
+        **(layer.properties or {}),
+        "tiles": {
+            "snapshot_id": build.snapshot_id, "features": build.features,
+            "bytes": build.bytes, "built_at": build.finished_at.isoformat(),
+        },
+    }  # fmt: skip
+    for other in _builds(session, layer, (JobStatus.SUCCEEDED.value,)):
         if other.id != build.id and store is not None:
             try:
                 store.delete(other.object_key)

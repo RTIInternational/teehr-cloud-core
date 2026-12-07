@@ -27,6 +27,7 @@ Internal: not in the published API.
 import logging
 import re
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
@@ -37,7 +38,7 @@ from sqlalchemy.orm import Session
 
 from src import job_logs, sessions, shards
 from src.config import Settings
-from src.dataset_types import TABLE
+from src.dataset_types import LAYER, TABLE
 from src.delegation import (
     Delegation,
     DelegationError,
@@ -63,6 +64,7 @@ from src.routes.projects import SessionDep, SettingsDep
 from src.schemas import DatasetColumn
 from src.staging import Staging, get_staging, get_tiles
 from src.tables import TableError, TableExists, Tables, get_tables
+from src.tiles import finish_build, object_key
 from src.tiles import record_finish as tiles_finished
 
 router = APIRouter(prefix="/v1/job-grants", include_in_schema=False)
@@ -641,3 +643,70 @@ def shard_fail(
 def shard_summary(job: JobDep, session: SessionDep) -> dict:
     """Counts by status, and the outputs of the shards done."""
     return shards.summary(session, _shard_run(job, session))
+
+
+# -- tiles built by a load (ADR-0026) --------------------------------------------------
+
+
+class TilesStart(BaseModel):
+    dataset: str = Field(min_length=1, max_length=60)
+
+
+class TilesFinish(BaseModel):
+    status: Literal["succeeded", "failed"]
+    result: dict | None = None
+    error: str | None = Field(default=None, max_length=10_000)
+
+
+@router.post("/tiles")
+def start_tiles(
+    body: TilesStart,
+    job: JobDep,
+    session: SessionDep,
+    tiles: Annotated[Staging | None, Depends(get_tiles)],
+) -> dict:
+    """A load that wrote a layer builds its tiles in its own pod: record the build and
+    say where its archive goes. 503 when tiles aren't configured."""
+    if job.kind != "upload":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a load builds tiles here")
+    if tiles is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No tiles bucket")
+    project = session.get(Project, job.project_id)
+    layer = session.scalar(
+        select(Dataset).where(
+            Dataset.project_id == job.project_id, Dataset.name == body.dataset
+        )
+    )
+    if layer is None or layer.kind != LAYER:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No layer '{body.dataset}'")
+    build_id = uuid.uuid4()
+    build = LayerTiles(
+        id=build_id, dataset_id=layer.id, job_id=job.id,
+        status=JobStatus.RUNNING.value,
+        object_key=object_key(project, layer, build_id), created_by=job.created_by,
+    )  # fmt: skip
+    session.add(build)
+    session.commit()
+    return {
+        "id": str(build_id),
+        "layer": {"project": project.name, "name": layer.name,
+                  "columns": layer.columns or []},
+        "upload_url": tiles.internal_upload_url(build.object_key, 6 * 3600),
+    }  # fmt: skip
+
+
+@router.post("/tiles/{build_id}/finish", status_code=status.HTTP_204_NO_CONTENT)
+def finish_tiles(
+    build_id: uuid.UUID,
+    body: TilesFinish,
+    job: JobDep,
+    session: SessionDep,
+    tiles: Annotated[Staging | None, Depends(get_tiles)],
+) -> Response:
+    """How a load's tiles build went."""
+    build = session.get(LayerTiles, build_id)
+    if build is None or build.job_id != job.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such build")
+    finish_build(session, tiles, build, body.status, body.result, body.error)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

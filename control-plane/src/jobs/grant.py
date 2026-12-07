@@ -129,6 +129,14 @@ class GrantClient:
     def progress(self, rows_done: int) -> None:
         self._grant("POST", "progress", json={"rows_done": rows_done})
 
+    def start_tiles(self, dataset: str) -> dict:
+        """Record a tiles build of a layer this load wrote (ADR-0026): its id, the
+        layer to read and the URL its archive goes to."""
+        return self._grant("POST", "tiles", json={"dataset": dataset}).json()
+
+    def finish_tiles(self, build: str, status: str, **outcome) -> None:
+        self._grant("POST", f"tiles/{build}/finish", json={"status": status, **outcome})
+
     def finish(self, status: str, **outcome) -> None:
         try:
             self._grant("POST", "finish", json={"status": status, **outcome})
