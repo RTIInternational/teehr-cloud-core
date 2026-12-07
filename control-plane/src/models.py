@@ -527,6 +527,35 @@ class Dashboard(Base):
     )
 
 
+class LayerTiles(Base):
+    """A build of a layer's vector tiles (ADR-0026): a job that writes one PMTiles
+    archive of the layer at one snapshot. The layer's tiles are its latest succeeded
+    build's; a new one's archive replaces the old (which is deleted)."""
+
+    __tablename__ = "layer_tiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    dataset_id: Mapped[uuid.UUID] = mapped_column(_fk("datasets"), index=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(f"{SCHEMA}.jobs.id", ondelete="SET NULL")
+    )
+    status: Mapped[str] = mapped_column(String(16))
+    # Where the archive is in the tiles bucket: <project id>/<dataset id>/<build id>.pmtiles
+    object_key: Mapped[str] = mapped_column(String(512))
+    # The layer table's snapshot the archive was built from, its features and size.
+    snapshot_id: Mapped[int | None] = mapped_column(BigInteger)
+    features: Mapped[int | None] = mapped_column(Integer)
+    bytes: Mapped[int | None] = mapped_column(BigInteger)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class RunShard(Base):
     """One shard of a run, in the queue the run's pods work (ADR-0017).
 

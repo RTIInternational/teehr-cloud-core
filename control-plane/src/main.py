@@ -38,6 +38,7 @@ from src.routes import (
     me,
     projects,
     runs,
+    tiles,
     tokens,
     uploads,
 )
@@ -102,6 +103,7 @@ app = FastAPI(
 )
 app.include_router(projects.router)
 app.include_router(datasets.router)
+app.include_router(tiles.router)
 app.include_router(domains.router)
 app.include_router(uploads.router)
 app.include_router(job_grants.router)

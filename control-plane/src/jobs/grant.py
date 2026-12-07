@@ -85,6 +85,27 @@ class GrantClient:
         if resp.status_code not in (200, 201, 204):
             raise LoadFailed([f"couldn't store a work file (HTTP {resp.status_code})"])
 
+    def put_file(self, url: str, path) -> None:
+        """PUT a file to its (presigned) URL, streamed from disk; sent again if the
+        control plane's storage can't be reached or the send drops."""
+        size = path.stat().st_size
+        deadline, wait = time.monotonic() + self.retry_seconds, 1.0
+        while True:
+            try:
+                with path.open("rb") as body:
+                    resp = self.http.request(
+                        "PUT", url, content=body,
+                        headers={"Content-Length": str(size)}, timeout=3600,
+                    )  # fmt: skip
+                break
+            except (*_NOT_SENT, *_DROPPED):
+                if time.monotonic() + wait > deadline:
+                    raise
+                time.sleep(wait)
+                wait = min(wait * 2, 15.0)
+        if resp.status_code not in (200, 201, 204):
+            raise LoadFailed([f"couldn't store the file (HTTP {resp.status_code})"])
+
     def get(self, url: str) -> bytes:
         """GET a work file from its (presigned) URL."""
         resp = self._send("GET", url, True)

@@ -442,10 +442,46 @@ class TimeseriesOut(BaseModel):
     )
 
 
+class LayerTilesOut(BaseModel):
+    """A layer's vector tiles (ADR-0026): the archive its latest build wrote."""
+
+    snapshot_id: int = Field(
+        description="The layer table's snapshot they were built from"
+    )
+    features: int
+    bytes: int
+    built_at: datetime
+
+
 class LayerOut(BaseModel):
     """A layer's dataset-level metadata."""
 
     source: str | None = None
+    tiles: LayerTilesOut | None = Field(
+        default=None,
+        description="Its vector tiles, once built (GET .../tiles.pmtiles serves them)",
+    )
+
+
+class TilesBuildOut(BaseModel):
+    """A build of a layer's vector tiles: a job writing one PMTiles archive."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: str = Field(description="queued | running | succeeded | failed | cancelled")
+    snapshot_id: int | None = Field(
+        default=None, description="The layer table's snapshot built from (once built)"
+    )
+    features: int | None = None
+    bytes: int | None = None
+    error: str | None = None
+    created_at: datetime
+    finished_at: datetime | None = None
+    current: bool | None = Field(
+        default=None,
+        description="Whether it's of the table's current snapshot (null: not built)",
+    )
 
 
 class CrosswalkOut(BaseModel):

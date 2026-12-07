@@ -16,6 +16,7 @@ import httpx
 from src.jobs.load import GrantClient, LoadFailed, load_upload
 from src.jobs.logship import ship_logs
 from src.jobs.run import run_evaluation, work_shards
+from src.jobs.tiles import build_tiles
 
 log = logging.getLogger("src.jobs")
 
@@ -46,6 +47,8 @@ def run(job_id: str) -> int:
             result = load_upload(client, task)
         elif task["kind"] == "run":
             result = run_evaluation(client, task)
+        elif task["kind"] == "tiles":
+            result = build_tiles(client, task)
         else:
             raise LoadFailed([f"unknown job kind '{task['kind']}'"])
     except LoadFailed as exc:

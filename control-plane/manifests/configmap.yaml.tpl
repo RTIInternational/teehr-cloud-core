@@ -61,6 +61,9 @@ data:
   # account's IAM role. Empty = uploads disabled.
   STAGING_BUCKET: "${environment.name == 'local' ? 'uploads' : (var.controlPlane.stagingBucket || '')}"
   STAGING_S3_ENDPOINT: "${environment.name == 'local' ? 'http://local-s3:9000' : ''}"
+  # Layer vector tiles (ADR-0026): PMTiles archives, reached like staging. On local,
+  # RustFS; on AWS, var.controlPlane.tilesBucket. Empty = tiles disabled.
+  TILES_BUCKET: "${environment.name == 'local' ? 'tiles' : (var.controlPlane.tilesBucket || '')}"
   # Upload URLs are signed for the address clients use: on local, the S3 ingress
   # (so a laptop can PUT); on AWS, S3 itself.
   STAGING_S3_PUBLIC_ENDPOINT: "${environment.name == 'local' ? 'https://s3.' + var.hostname : ''}"

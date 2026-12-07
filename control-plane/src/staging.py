@@ -50,10 +50,11 @@ class Staging(Protocol):
 
 
 class S3Staging:
-    """:class:`Staging` on an S3 bucket."""
+    """:class:`Staging` on an S3 bucket: staging's, or another the control plane reaches
+    the same way (the layer tiles bucket)."""
 
-    def __init__(self, settings: Settings):
-        self.bucket = settings.staging_bucket
+    def __init__(self, settings: Settings, bucket: str | None = None):
+        self.bucket = bucket or settings.staging_bucket
         credentials = {}
         if settings.staging_access_key:
             credentials = {
@@ -147,3 +148,12 @@ def get_staging() -> Staging | None:
     if not settings.staging_bucket:
         return None
     return S3Staging(settings)
+
+
+@lru_cache
+def get_tiles() -> Staging | None:
+    """The layer tiles bucket (ADR-0026), or None when it isn't configured."""
+    settings = get_settings()
+    if not settings.tiles_bucket:
+        return None
+    return S3Staging(settings, settings.tiles_bucket)

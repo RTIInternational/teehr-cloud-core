@@ -53,6 +53,7 @@ from src.models import (
     DatasetWrite,
     Job,
     JobStatus,
+    LayerTiles,
     Project,
     Run,
     Upload,
@@ -60,8 +61,9 @@ from src.models import (
 )
 from src.routes.projects import SessionDep, SettingsDep
 from src.schemas import DatasetColumn
-from src.staging import Staging, get_staging
+from src.staging import Staging, get_staging, get_tiles
 from src.tables import TableError, TableExists, Tables, get_tables
+from src.tiles import record_finish as tiles_finished
 
 router = APIRouter(prefix="/v1/job-grants", include_in_schema=False)
 log = logging.getLogger(__name__)
@@ -87,6 +89,10 @@ JobDep = Annotated[Job, Depends(_job)]
 
 def _upload(session: Session, job: Job) -> Upload | None:
     return session.scalar(select(Upload).where(Upload.job_id == job.id))
+
+
+def _tiles_build(session: Session, job: Job) -> LayerTiles | None:
+    return session.scalar(select(LayerTiles).where(LayerTiles.job_id == job.id))
 
 
 def _run(session: Session, job: Job) -> Run | None:
@@ -116,9 +122,11 @@ def task(
     session: SessionDep,
     settings: SettingsDep,
     staging: Annotated[Staging | None, Depends(get_staging)],
+    tiles: Annotated[Staging | None, Depends(get_tiles)],
 ) -> dict:
     """What the job is to do. The first call marks it running."""
     project = session.get(Project, job.project_id)
+    build = _tiles_build(session, job)
     body: dict = {"job": str(job.id), "kind": job.kind, "project": project.name}
     upload = _upload(session, job)
     if job.kind == "upload" and upload is not None:
@@ -136,6 +144,17 @@ def task(
     run = _run(session, job)
     if job.kind == "run" and run is not None:
         body["run"] = {"id": str(run.id), **(run.task or {})}
+    if job.kind == "tiles" and build is not None:
+        layer = session.get(Dataset, build.dataset_id)
+        if tiles is None or layer is None:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No tiles bucket")
+        body["tiles"] = {
+            "id": str(build.id),
+            "layer": {"project": project.name, "name": layer.name,
+                      "columns": layer.columns or []},
+            # Long enough for a big layer's build.
+            "upload_url": tiles.internal_upload_url(build.object_key, 6 * 3600),
+        }  # fmt: skip
     # Where the job reads and writes tables, as the caller (src/jobs/reads.py,
     # src/jobs/writes.py).
     body["catalog"] = (
@@ -157,6 +176,8 @@ def task(
             upload.status, upload.started_at = UploadStatus.RUNNING, now
         if run is not None:
             run.status, run.started_at = JobStatus.RUNNING.value, now
+        if build is not None:
+            build.status = JobStatus.RUNNING.value
         session.commit()
     return body
 
@@ -205,10 +226,13 @@ def finish(
     job: JobDep,
     session: SessionDep,
     staging: Annotated[Staging | None, Depends(get_staging)],
+    tiles: Annotated[Staging | None, Depends(get_tiles)],
 ) -> Response:
     """The job's outcome. Its grant stops working; a run's work files go."""
     ok = body.status == "succeeded"
     end(job, JobStatus.SUCCEEDED if ok else JobStatus.FAILED, body.error)
+    if job.kind == "tiles":
+        tiles_finished(session, tiles, job, ok, body.result, body.error)
     upload = _upload(session, job)
     if upload is not None:
         upload.status = UploadStatus.SUCCEEDED if ok else UploadStatus.FAILED
