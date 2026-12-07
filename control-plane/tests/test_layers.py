@@ -69,7 +69,10 @@ def last_write(tables, name):  # noqa: F811
 def test_register_a_layer(client, tables):  # noqa: F811
     body = layer(client, attributes=[{"name": "state", "type": "string"}],
                  source="USGS")  # fmt: skip
-    assert body["kind"] == "layer" and body["layer"] == {"source": "USGS", "tiles": None}
+    assert body["kind"] == "layer" and body["layer"] == {
+        "source": "USGS",
+        "tiles": None,
+    }
     assert [c["name"] for c in body["columns"]] == [
         "location_key", "name", "geometry",
         "bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax", "state",
