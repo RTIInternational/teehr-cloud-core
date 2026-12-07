@@ -147,6 +147,9 @@ class FakeWarehouse:
             table.schema
         )
 
+    def keys(self, read):  # a read of the key column only
+        return {str(k) for k in self.read(read)[read.key].to_pylist() if k is not None}
+
     def rows(self, read):  # from the catalog: not a read
         n = self.read(read).num_rows
         self._unread(read)
@@ -1713,3 +1716,36 @@ def test_sorted_results_put_a_selection_together():
         ("b2", "g1"), ("b2", "g2"), ("b2", "g3"),
     ]  # fmt: skip
     assert sorted_results(table.slice(0, 1), ["flow"]).equals(table.slice(0, 1))
+
+
+def test_a_filter_on_the_observed_input_narrows_the_series_read(
+    client, lake, jobs, tables
+):  # noqa: F811
+    kube, _ = jobs
+    body = spec()
+    body["inputs"]["primary"]["filter"] = "series_key = 'usgs-a'"
+    saved(client, body)
+    lake.shard_reads.clear()
+    run_once(client, kube)
+    predicted = {
+        tuple(k) for _, n, k in lake.shard_reads if n == "nwm_sr" and k is not None
+    }
+    # Only usgs-a's linked series: not every series the crosswalk links.
+    assert predicted == {("nwm-1",)}, lake.shard_reads
+    rows = tables.written[("flood", "results_e_v1")][-1].to_pylist()
+    assert {r["primary_series_key"] for r in rows} == {"usgs-a"}
+
+
+def test_a_value_filter_narrows_to_the_series_it_keeps(client, lake, jobs, tables):  # noqa: F811
+    kube, _ = jobs
+    body = spec()
+    body["inputs"]["primary"]["filter"] = (
+        "value > 5"  # only usgs-b's values are above 5
+    )
+    saved(client, body)
+    lake.shard_reads.clear()
+    run_once(client, kube)
+    predicted = {
+        tuple(k) for _, n, k in lake.shard_reads if n == "nwm_sr" and k is not None
+    }
+    assert predicted == {("nwm-2",)}, lake.shard_reads
