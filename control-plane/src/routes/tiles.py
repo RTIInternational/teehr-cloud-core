@@ -13,7 +13,16 @@ import re
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from src.access import project_roles
@@ -113,10 +122,14 @@ def build_layer_tiles(
     store: TilesDep,
     delegation: Annotated[Delegation | None, Depends(get_delegation)],
     sealer: Annotated[Sealer | None, Depends(get_sealer)],
+    force: Annotated[
+        bool, Query(description="Build even if the tiles are of the current snapshot")
+    ] = False,
 ) -> TilesBuildOut:
     """Build the layer's vector tiles from its table now (write role): 202 with the
     build, polled with `GET …/tiles`. When they're already of the table's current
-    snapshot, nothing starts (200); when a build is going, that one is returned (202)."""
+    snapshot, nothing starts (200) unless `force` (after a change to how tiles are
+    built); when a build is going, that one is returned (202)."""
     project, my_role = _authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
@@ -146,7 +159,12 @@ def build_layer_tiles(
             response.status_code = status.HTTP_202_ACCEPTED
             return _out(going, snapshot)
     built = latest_built(session, record)
-    if built is not None and snapshot is not None and built.snapshot_id == snapshot:
+    if (
+        not force
+        and built is not None
+        and snapshot is not None
+        and built.snapshot_id == snapshot
+    ):
         return _out(built, snapshot)
     if snapshot is None:
         raise HTTPException(
