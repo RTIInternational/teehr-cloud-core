@@ -41,6 +41,7 @@ from teehr_core.spec.models import (
     WithinField,
 )
 
+from src.evaluations import ENGINE_PROPERTIES
 from src.models import Dataset, EvaluationVersion, Project, Run
 
 
@@ -63,14 +64,12 @@ def _full(why: str) -> dict[str, Any]:
     return {"mode": "full", "why": why}
 
 
-# Dataset properties that describe a dataset but never change what a run computes
-# (a timeseries' link to its series inventory). Any other change makes a run full.
-DESCRIPTIVE_PROPERTIES = frozenset({"inventory"})
-
-
 def bearing(datasets: dict[str, Any] | None) -> dict[str, Any] | None:
-    """A manifest's datasets without their descriptive properties: what two runs'
-    datasets must share for the later one to build on the earlier one's state."""
+    """A manifest's datasets with only the properties the engine is given
+    (``evaluations.ENGINE_PROPERTIES``): what two runs' datasets must share for the
+    later one to build on the earlier one's state. Kind, columns and series tables are
+    compared whole; a property that only describes a dataset (its inventory, its
+    source) is left out."""
     if datasets is None:
         return None
     return {
@@ -79,7 +78,7 @@ def bearing(datasets: dict[str, Any] | None) -> dict[str, Any] | None:
             "properties": {
                 k: v
                 for k, v in (entry.get("properties") or {}).items()
-                if k not in DESCRIPTIVE_PROPERTIES
+                if k in ENGINE_PROPERTIES
             },
         }
         for name, entry in datasets.items()
