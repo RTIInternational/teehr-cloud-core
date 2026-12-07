@@ -326,3 +326,18 @@ def test_load_a_crosswalk_with_notes(client, staging, jobs, tables):  # noqa: F8
         "right_key",
         "weight",
     ]
+
+
+def test_a_single_layer_file_is_read_whatever_its_layer_is_called(tmp_path):
+    """Inspection reads the upload under its own name (layer 'basins'); the load
+    reads a temporary copy, whose one layer has another name."""
+    from src.geofiles import GeoFileError, read_geo
+
+    path = tmp_path / "tmpk2x9.geojson"
+    path.write_bytes(geo_bytes("geojson"))
+    table, info = read_geo("geojson", str(path), "basins")
+    assert table.num_rows == 2 and info["layer"] != "basins"  # its own name
+    several = tmp_path / "g.gpkg"
+    several.write_bytes(geo_bytes("geopackage", layers=("gauges", "basins")))
+    with pytest.raises(GeoFileError, match="no layer 'nope'"):
+        read_geo("geopackage", str(several), "nope")
