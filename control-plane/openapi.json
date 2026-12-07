@@ -3218,6 +3218,23 @@
             "title": "Features",
             "type": "integer"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "point",
+                  "line",
+                  "polygon"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The features' geometry (mixed: the widest); null for tiles built before it was recorded. The archive's one layer is named after the dataset.",
+            "title": "Kind"
+          },
           "snapshot_id": {
             "description": "The layer table's snapshot they were built from",
             "title": "Snapshot Id",

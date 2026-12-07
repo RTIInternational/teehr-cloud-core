@@ -105,6 +105,7 @@ def test_build_serve_and_rebuild(client, tables, jobs, store, monkeypatch):  # n
     assert (done["status"], done["features"], done["current"]) == ("succeeded", 2, True)
     shown = client.get(f"{DATASETS}/gauges", headers=ALICE).json()["layer"]["tiles"]
     assert shown["snapshot_id"] == SNAPSHOT and shown["bytes"] == len(ARCHIVE)
+    assert shown["kind"] == "point"
     current = client.put(url, headers=ALICE_NOW)  # current already: nothing starts
     assert current.status_code == 200 and len(kube.created) == 1
     forced = client.put(f"{url}?force=true", headers=ALICE_NOW)

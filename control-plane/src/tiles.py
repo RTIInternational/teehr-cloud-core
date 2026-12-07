@@ -71,6 +71,7 @@ def finish_build(
         "tiles": {
             "snapshot_id": build.snapshot_id, "features": build.features,
             "bytes": build.bytes, "built_at": build.finished_at.isoformat(),
+            "kind": result.get("kind"),
         },
     }  # fmt: skip
     for other in _builds(session, layer, (JobStatus.SUCCEEDED.value,)):
