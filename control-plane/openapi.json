@@ -8049,7 +8049,7 @@
     },
     "/v1/projects/{name}/dashboards/validate": {
       "post": {
-        "description": "Check a spec against the schema and the project's evaluations and runs, as\nsaving would (200 either way), and say which run each evaluation would show, so\nan editor can preview a spec before it's saved. Needs the read role.",
+        "description": "Check a spec against the schema and the project's evaluations and runs, as\nsaving would (200 either way), and say which run each evaluation would show, so\nan editor can preview a spec before it's saved. Warnings name columns and levels\nthe spec uses that those runs' results don't have. Needs the read role.",
         "operationId": "validate_dashboard",
         "parameters": [
           {
