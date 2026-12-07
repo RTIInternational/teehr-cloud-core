@@ -51,12 +51,15 @@ read check.
   1. after an upload ingests into a layer: the ingest job builds the tiles as its last step (a
      failure is logged on the upload, not fatal: the layer still works without tiles);
   2. on request: `PUT …/datasets/{layer}/tiles` starts a build job (write role) and returns it,
-     or returns at once if the tiles are already of the table's current snapshot. Platform flows
-     that write public layers call it after their writes, as they call the inventory endpoint
-     (ADR-0023). Writes through `POST …/data` don't build: the next `PUT` does.
+     or returns at once if the tiles are already of the table's current snapshot. Writes through
+     `POST …/data` don't build: the next `PUT` does.
+  3. for system projects' layers, a scheduled deployment flow calls `PUT` on each of them. They're
+     written by notebooks and flows alike, so one sweep covers every writer, and a call for tiles
+     that are current starts nothing.
 - **Recorded:** each build is a row (`layer_tiles`: job, status, snapshot, features, size,
-  error); the layer's metadata gains `tiles: {snapshot_id, features, bytes, built_at}` from
-  its latest succeeded build.
+  error); the layer's metadata gains `tiles: {snapshot_id, features, bytes, built_at, kind}` from
+  its latest succeeded build, `kind` being the geometry (`point`, `line`, `polygon`). The
+  archive's one layer is named after the dataset.
 
 ### Storing
 
@@ -83,8 +86,9 @@ them, and whether they're behind the table.
 
 - **Web app:** MapLibre with the `pmtiles` protocol (already a dependency for the gridded
   dashboard). The dashboards' map panel draws a layer from tiles when it has them, colouring
-  features by joining results on `location_key`; points-only layers under a size threshold may
-  keep reading rows, which also gives exact positions for selection.
+  features by joining results on `location_key`. Point layers keep reading rows (key, name and
+  geometry): 30k gages are a couple of MB, which MapLibre draws as GeoJSON, and tiles wouldn't
+  load much less, since every point is kept at every zoom.
 - **CLI / SDK:** `teehr datasets tiles <layer> [-p project]` (build) and `--out file.pmtiles`
   (download), for QGIS and other tools.
 
@@ -120,12 +124,12 @@ them, and whether they're behind the table.
 
 ## Notes
 
-- Open: build tiles for points-only layers too, or only for lines and polygons (and large point
-  layers)? Building for all keeps clients simple; points are cheap to build.
+- Tiles are built for point layers too (cheap, and useful in QGIS), but the web app draws only
+  lines and polygons from them.
 - Open: a size limit for layers built in a job, and the job's memory (tippecanoe streams; the
   FlatGeobuf written first is about the geometry's size).
 - Open: the gridded dashboard's own PMTiles (teehr-hub's `create_vector_tiles` flow) are separate
   and stay so; this is for layers.
 - Phasing: (1) build job, storage, `PUT`/`GET` routes and metadata, with tests; (2) the ingest job
-  builds after a layer upload; (3) web app map panel uses tiles; (4) CLI; (5) public layers'
-  flows call `PUT`.
+  builds after a layer upload; (3) web app map panel uses tiles; (4) CLI; (5) a scheduled flow
+  keeps system projects' layers' tiles current.

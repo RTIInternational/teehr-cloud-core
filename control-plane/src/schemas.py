@@ -451,6 +451,11 @@ class LayerTilesOut(BaseModel):
     features: int
     bytes: int
     built_at: datetime
+    kind: Literal["point", "line", "polygon"] | None = Field(
+        default=None,
+        description="The features' geometry (mixed: the widest); null for tiles built "
+        "before it was recorded. The archive's one layer is named after the dataset.",
+    )
 
 
 class LayerOut(BaseModel):
