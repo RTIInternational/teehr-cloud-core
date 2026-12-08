@@ -70,11 +70,17 @@ jobs already do.**
   (snapshot, mode, rows, months, series added). A flow posts it; a helper in the v1 flows does it
   for every write.
 - **The work a write leads to runs where writes are recorded,** for all three ways in (the API's own
-  writes, job reports, producer reports):
-  - a timeseries' series inventory is refreshed (a job, from the changed months, ADR-0023);
-  - a layer's tiles are built (ADR-0026), once the layer has had no new write for a few minutes,
-    so a write in batches builds once.
+  writes, job reports, producer reports): a recorded write marks its timeseries or layer pending,
+  and the project's **drain job** does the work:
+  - a timeseries' series inventory is refreshed (teehr-core, from the changed months, ADR-0023);
+  - a layer's tiles are built (ADR-0026).
 
+  A drain starts as the writer when its project has none going. It sits outside the limit on a
+  project's jobs, one per project, so hourly producer writes can't crowd out runs. It takes a
+  dataset only once it has had no write for a couple of minutes, so a write in batches is
+  followed up once, and it clears the mark unless another write came meanwhile. It ends only
+  when nothing is pending; that check and a writer's check for a drain going hold the project's
+  row, so no write is left without one. Work that fails stays pending for the next write's drain.
   Uploads gain inventories this way, and every project does, not just `public`.
 - `v1-refresh-series-inventory` and `v1-refresh-layer-tiles` are unscheduled, and kept for forced
   rebuilds. A hand fix made outside a flow reports itself the same way (`teehr datasets
