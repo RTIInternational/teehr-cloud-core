@@ -84,6 +84,13 @@ data:
   # "teehr-hub/dedicated=worker:NoSchedule". Empty: any untainted node.
   JOB_NODE_SELECTOR: "${var.controlPlane.jobNodeSelector || ''}"
   JOB_TOLERATIONS: "${var.controlPlane.jobTolerations || ''}"
+  # A drain's pod (follow-up work after writes: inventories, tiles; ADR-0027), per
+  # deployment (var.controlPlane.drain*); empty: the job settings above.
+  DRAIN_MEMORY_REQUEST: "${var.controlPlane.drainMemoryRequest || ''}"
+  DRAIN_MEMORY_LIMIT: "${var.controlPlane.drainMemoryLimit || ''}"
+  DRAIN_CPU_REQUEST: "${var.controlPlane.drainCpuRequest || ''}"
+  DRAIN_NODE_SELECTOR: "${var.controlPlane.drainNodeSelector || ''}"
+  DRAIN_TOLERATIONS: "${var.controlPlane.drainTolerations || ''}"
   RUN_ROWS_PER_SHARD: "${var.controlPlane.runRowsPerShard || ''}"
   # Runs across pods (ADR-0017): at most this many pods a run, an extra pod per
   # this many shards. Empty: one pod (off), 8.

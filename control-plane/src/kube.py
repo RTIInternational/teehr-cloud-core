@@ -75,6 +75,33 @@ def whole_cpus(request: str | None) -> int | None:
     return max(1, int(cpus))
 
 
+@dataclass(frozen=True)
+class JobSize:
+    """Where a job's pod runs and what it asks for."""
+
+    memory_request: str
+    memory_limit: str
+    cpu_request: str | None
+    node_selector: tuple[tuple[str, str], ...]
+    tolerations: tuple[tuple[str, str | None, str | None], ...]
+
+
+def _size(settings: Settings, kind: str) -> JobSize:
+    """A job's size: a drain's own settings where set (src/drain.py), else the jobs'."""
+    drain = kind == "drain"
+
+    def pick(own, default):
+        return own if drain and own is not None else default
+
+    return JobSize(
+        memory_request=pick(settings.drain_memory_request, settings.job_memory_request),
+        memory_limit=pick(settings.drain_memory_limit, settings.job_memory_limit),
+        cpu_request=pick(settings.drain_cpu_request, settings.job_cpu_request),
+        node_selector=pick(settings.drain_node_selector, settings.job_node_selector),
+        tolerations=pick(settings.drain_tolerations, settings.job_tolerations),
+    )
+
+
 def job_manifest(
     settings: Settings, kind: str, job_id: str, grant: str
 ) -> dict[str, Any]:
@@ -82,6 +109,7 @@ def job_manifest(
     Kubernetes token, memory-bounded, never restarted (a crashed job fails), kept
     a day for its log."""
     labels = {"app": "teehr-job", "teehr.io/job": job_id, "teehr.io/kind": kind}
+    size = _size(settings, kind)
     pod: dict[str, Any] = {
         "restartPolicy": "Never",
         "automountServiceAccountToken": False,
@@ -113,7 +141,7 @@ def job_manifest(
                             # requested, which a pod without a CPU limit can't see.
                             (
                                 "TEEHR_CORE_WORKERS",
-                                whole_cpus(settings.job_cpu_request),
+                                whole_cpus(size.cpu_request),
                             ),
                         )
                         if value
@@ -121,14 +149,10 @@ def job_manifest(
                 ],
                 "resources": {
                     "requests": {
-                        "memory": settings.job_memory_request,
-                        **(
-                            {"cpu": settings.job_cpu_request}
-                            if settings.job_cpu_request
-                            else {}
-                        ),
+                        "memory": size.memory_request,
+                        **({"cpu": size.cpu_request} if size.cpu_request else {}),
                     },
-                    "limits": {"memory": settings.job_memory_limit},
+                    "limits": {"memory": size.memory_limit},
                 },
                 "securityContext": {
                     "allowPrivilegeEscalation": False,
@@ -137,9 +161,9 @@ def job_manifest(
             }
         ],
     }
-    if settings.job_node_selector:
-        pod["nodeSelector"] = dict(settings.job_node_selector)
-    if settings.job_tolerations:
+    if size.node_selector:
+        pod["nodeSelector"] = dict(size.node_selector)
+    if size.tolerations:
         pod["tolerations"] = [
             {
                 "key": key,
@@ -147,7 +171,7 @@ def job_manifest(
                    else {"operator": "Exists"}),
                 **({"effect": effect} if effect else {}),
             }
-            for key, value, effect in settings.job_tolerations
+            for key, value, effect in size.tolerations
         ]  # fmt: skip
     return {
         "apiVersion": "batch/v1",

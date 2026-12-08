@@ -844,3 +844,41 @@ def test_a_loads_log_is_kept(client, staging, jobs, tables):  # noqa: F811
     assert messages[0] == "read obs.csv: 3 rows, 4 columns"
     assert "checked 3 rows for obs: no problems" in messages
     assert any(m.startswith("wrote obs: 3 rows") for m in messages)
+
+
+def test_a_drain_has_its_own_size_and_place_where_set():
+    from src.config import Settings
+    from src.kube import job_manifest
+
+    def pod(settings, kind):
+        return job_manifest(settings, kind, "j" * 36, "tjg_x")["spec"]["template"][
+            "spec"
+        ]
+
+    runs = dataclasses.replace(
+        Settings(database_url="sqlite://"),
+        job_cpu_request="7", job_memory_request="52Gi", job_memory_limit="52Gi",
+        job_node_selector=(("teehr-hub/nodegroup-name", "runs"),),
+        job_tolerations=(("teehr-hub/dedicated", "runs", "NoSchedule"),),
+    )  # fmt: skip
+    # Unset: a drain is sized and placed like any job.
+    assert (
+        pod(runs, "drain")["containers"][0]["resources"]
+        == pod(runs, "run")["containers"][0]["resources"]
+    )
+    drains = dataclasses.replace(
+        runs, drain_cpu_request="2", drain_memory_request="20Gi",
+        drain_memory_limit="20Gi",
+        drain_node_selector=(("teehr-hub/nodegroup-name", "driver"),),
+        drain_tolerations=(("teehr-hub/dedicated", "worker", "NoSchedule"),),
+    )  # fmt: skip
+    drain, run = pod(drains, "drain"), pod(drains, "run")
+    assert drain["containers"][0]["resources"] == {
+        "requests": {"memory": "20Gi", "cpu": "2"}, "limits": {"memory": "20Gi"}
+    }  # fmt: skip
+    assert drain["nodeSelector"] == {"teehr-hub/nodegroup-name": "driver"}
+    assert drain["tolerations"][0]["value"] == "worker"
+    env = {e["name"]: e["value"] for e in drain["containers"][0]["env"]}
+    assert env["TEEHR_CORE_WORKERS"] == "2"
+    assert run["containers"][0]["resources"]["requests"]["cpu"] == "7"  # unchanged
+    assert run["nodeSelector"] == {"teehr-hub/nodegroup-name": "runs"}
