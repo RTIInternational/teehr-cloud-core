@@ -309,3 +309,75 @@ def test_a_token_function_is_asked_on_every_catalog_request(monkeypatch):
     request = requests.Request("GET", "http://polaris.test/v1/config").prepare()
     for expected in ("Bearer first", "Bearer second"):
         assert catalog._session.auth(request).headers["Authorization"] == expected
+
+
+REPORTS = "/v1/projects/flood/datasets/obs/writes"
+# A producer: a service account, a write member of the project (ADR-0020).
+PRODUCER = auth("ingest-sa", username="service-account-ingest")
+
+
+def report(client, headers=PRODUCER, **fields):
+    body = {"mode": "upsert", "rows": 5, "snapshot_id": 9_000_000_000_000_000_001,
+            "months": ["2026-01"], "series_added": 2, **fields}  # fmt: skip
+    return client.post(REPORTS, json=body, headers=headers)
+
+
+@pytest.fixture
+def producer(client, obs):
+    add_member(client, "ingest-sa", "write")
+    return obs
+
+
+def test_a_reported_write_is_recorded_once(client, producer):
+    producer.snapshot = 9_000_000_000_000_000_001
+    first = report(client)
+    assert first.status_code == 201
+    body = first.json()
+    assert body["written_by"] == "ingest-sa" and body["rows"] == 5
+    assert body["months"] == ["2026-01"] and body["series_added"] == 2
+    name, _, project, dataset = producer.calls[-1]
+    assert (name, project, dataset) == ("has_snapshot", "flood", "obs")
+    again = report(client, rows=99)
+    assert again.status_code == 200 and again.json()["id"] == body["id"]
+    listed = client.get(REPORTS, headers=ALICE).json()
+    assert [(w["id"], w["rows"]) for w in listed] == [(body["id"], 5)]
+
+
+def test_a_report_needs_the_snapshot_on_the_table(client, producer):
+    resp = report(client)  # the fake table has no snapshots yet
+    assert resp.status_code == 409
+    assert client.get(REPORTS, headers=ALICE).json() == []
+
+
+def test_only_producers_and_admins_report(client, producer):
+    producer.snapshot = 9_000_000_000_000_000_002
+    resp = report(client, headers=ALICE)  # a writer: her writes are recorded already
+    assert resp.status_code == 403 and "service accounts" in resp.text
+    admin = auth("root", roles=("admin",))  # the tests' admin role
+    assert report(client, headers=admin).status_code == 201
+    add_member(client, "bob", "read")
+    bob = auth("bob", username="service-account-bob")
+    assert (
+        report(client, headers=bob, snapshot_id=9_000_000_000_000_000_002).status_code
+        == 403
+    )
+    assert (
+        report(client, headers=auth("carol", username="service-account-c")).status_code
+        == 404
+    )
+    resp = client.post(
+        "/v1/projects/flood/datasets/nope/writes",
+        json={"mode": "append", "rows": 1, "snapshot_id": 1},
+        headers=PRODUCER,
+    )
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "error, status_code", [(TableForbidden("x"), 403), (TableMissing("x"), 409)]
+)
+def test_catalog_failures_on_a_report(client, producer, error, status_code):
+    producer.fail_with = error
+    assert report(client).status_code == status_code
+    producer.fail_with = None
+    assert client.get(REPORTS, headers=ALICE).json() == []

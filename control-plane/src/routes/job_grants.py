@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src import job_logs, sessions, shards
+from src import drain, job_logs, sessions, shards
 from src.config import Settings
 from src.dataset_types import LAYER, TABLE
 from src.delegation import (
@@ -47,11 +47,10 @@ from src.delegation import (
     get_sealer,
 )
 from src.errors import APIError
-from src.jobs import by_grant, end
+from src.jobs import DRAIN, by_grant, end
 from src.kube import Kube, KubeError, get_kube
 from src.models import (
     Dataset,
-    DatasetWrite,
     Job,
     JobStatus,
     LayerTiles,
@@ -66,6 +65,7 @@ from src.staging import Staging, get_staging, get_tiles
 from src.tables import TableError, TableExists, Tables, get_tables
 from src.tiles import finish_build, object_key
 from src.tiles import record_finish as tiles_finished
+from src.write_reports import WriteReportIn, record_reported
 
 router = APIRouter(prefix="/v1/job-grants", include_in_schema=False)
 log = logging.getLogger(__name__)
@@ -365,16 +365,8 @@ def run_table(
     return {"dataset": name, "created": True}
 
 
-class WriteReport(BaseModel):
+class WriteReport(WriteReportIn):
     dataset: str = Field(max_length=255)
-    mode: Literal["append", "overwrite", "upsert"]
-    filter: str | None = Field(default=None, max_length=2000)
-    rows: int = Field(ge=0)
-    snapshot_id: int
-    months: list[str] | None = Field(default=None, max_length=100_000)
-    unit: str | None = Field(default=None, max_length=64)
-    series_added: int | None = Field(default=None, ge=0)
-    notes: list[str] | None = Field(default=None, max_length=100)
 
 
 def _job_datasets(session: Session, job: Job) -> set[str]:
@@ -404,13 +396,17 @@ def record_write(
     body: WriteReport,
     job: JobDep,
     session: SessionDep,
+    settings: SettingsDep,
     delegation: Annotated[Delegation | None, Depends(get_delegation)],
     sealer: Annotated[Sealer | None, Depends(get_sealer)],
     tables: Annotated[Tables | None, Depends(get_tables)],
+    kube: Annotated[Kube | None, Depends(get_kube)],
 ) -> dict:
     """Record a write the job committed (ADR-0016) to one of its run's tables or
     its upload's dataset, once its snapshot is on the table. Reporting the same
-    snapshot again is a no-op."""
+    snapshot again is a no-op. A load's timeseries is then followed up by the
+    project's drain (its inventory; a load builds a layer's tiles itself), acting
+    through the load's session."""
     own = _job_datasets(session, job)
     if not own:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "The job writes no datasets")
@@ -426,41 +422,25 @@ def record_write(
     )
     if record is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No dataset '{body.dataset}'")
-    done = session.scalar(
-        select(DatasetWrite).where(
-            DatasetWrite.dataset_id == record.id,
-            DatasetWrite.snapshot_id == body.snapshot_id,
+
+    def token() -> str:  # only if the snapshot is new
+        return _caller_token(job, session, delegation, sealer)[0]
+
+    try:
+        done, new = record_reported(
+            session, tables, token, project, record, body, job.created_by
         )
-    )
-    if done is None:
-        token, _ = _caller_token(job, session, delegation, sealer)
-        try:
-            found = tables.has_snapshot(
-                token, project.name, body.dataset, body.snapshot_id
-            )
-        except TableError as exc:
-            raise HTTPException(
-                status.HTTP_502_BAD_GATEWAY, "The catalog could not be read"
-            ) from exc
-        if not found:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"'{body.dataset}' has no snapshot {body.snapshot_id}",
-            )
-        done = DatasetWrite(
-            dataset_id=record.id,
-            mode=body.mode,
-            filter=body.filter,
-            rows=body.rows,
-            months=body.months,
-            unit=body.unit,
-            series_added=body.series_added,
-            notes=body.notes,
-            snapshot_id=body.snapshot_id,
-            written_by=job.created_by,
-        )
-        session.add(done)
+    except TableError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "The catalog could not be read"
+        ) from exc
+    follows = new and record.kind != LAYER and drain.mark(record)
     session.commit()
+    if follows and job.session_id is not None:
+        drain.ensure(
+            session, settings, kube, delegation, sealer, project,
+            caller=job.created_by, caller_session=job.session_id,
+        )  # fmt: skip
     return {"id": str(done.id), "snapshot_id": done.snapshot_id}
 
 
@@ -665,10 +645,13 @@ def start_tiles(
     session: SessionDep,
     tiles: Annotated[Staging | None, Depends(get_tiles)],
 ) -> dict:
-    """A load that wrote a layer builds its tiles in its own pod: record the build and
-    say where its archive goes. 503 when tiles aren't configured."""
-    if job.kind != "upload":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a load builds tiles here")
+    """A load that wrote a layer, or a drain following up a layer's writes, builds
+    its tiles in its own pod: record the build and say where its archive goes. 503
+    when tiles aren't configured."""
+    if job.kind not in ("upload", DRAIN):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only a load or a drain builds tiles here"
+        )
     if tiles is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No tiles bucket")
     project = session.get(Project, job.project_id)
@@ -703,10 +686,48 @@ def finish_tiles(
     session: SessionDep,
     tiles: Annotated[Staging | None, Depends(get_tiles)],
 ) -> Response:
-    """How a load's tiles build went."""
+    """How a load's or a drain's tiles build went."""
     build = session.get(LayerTiles, build_id)
     if build is None or build.job_id != job.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such build")
     finish_build(session, tiles, build, body.status, body.result, body.error)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class DrainNext(BaseModel):
+    skip: list[str] = Field(default_factory=list, max_length=10_000)
+
+
+@router.post("/drain/next")
+def drain_next(
+    body: DrainNext, job: JobDep, session: SessionDep, settings: SettingsDep
+) -> dict:
+    """A drain's next work (src/drain.py): datasets to follow up, a wait while
+    pending ones settle, or ``done``, when nothing is pending but ``skip`` (those it
+    couldn't do): the drain is then ended, and its grant stops."""
+    if job.kind != DRAIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not a drain")
+    work = drain.next_work(session, settings, job, set(body.skip))
+    if work is None:
+        end(job, JobStatus.SUCCEEDED)
+        session.commit()
+        return {"done": True}
+    session.commit()
+    return work
+
+
+class DrainDone(BaseModel):
+    dataset: str = Field(min_length=1, max_length=60)
+    pending_at: datetime
+
+
+@router.post("/drain/done", status_code=status.HTTP_204_NO_CONTENT)
+def drain_done(body: DrainDone, job: JobDep, session: SessionDep) -> Response:
+    """A drain followed up a dataset: its pending mark is cleared, unless it was
+    written again meanwhile."""
+    if job.kind != DRAIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not a drain")
+    drain.done(session, job, body.dataset, body.pending_at)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

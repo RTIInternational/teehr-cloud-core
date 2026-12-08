@@ -7036,6 +7036,106 @@
         ],
         "title": "WriteOut",
         "type": "object"
+      },
+      "WriteReportIn": {
+        "description": "A commit made to a dataset's table outside the API.",
+        "properties": {
+          "filter": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "overwrite: the rows replaced",
+            "title": "Filter"
+          },
+          "mode": {
+            "enum": [
+              "append",
+              "overwrite",
+              "upsert"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "months": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Timeseries: the months (YYYY-MM, UTC) of value_time touched",
+            "title": "Months"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "rows": {
+            "description": "Rows written",
+            "minimum": 0.0,
+            "title": "Rows",
+            "type": "integer"
+          },
+          "series_added": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Added"
+          },
+          "snapshot_id": {
+            "description": "The snapshot the commit made",
+            "title": "Snapshot Id",
+            "type": "integer"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "mode",
+          "rows",
+          "snapshot_id"
+        ],
+        "title": "WriteReportIn",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -9614,7 +9714,7 @@
         ]
       },
       "post": {
-        "description": "Write rows to a dataset, as the caller. One snapshot per request.\n\nFor a timeseries, values are converted to the dataset's unit, and series keys\nnot yet in its series table are added there first (with the dataset's default\nlayer; existing series rows are left alone).",
+        "description": "Write rows to a dataset, as the caller. One snapshot per request. A\ntimeseries' inventory and a layer's tiles follow once its writes settle.\n\nFor a timeseries, values are converted to the dataset's unit, and series keys\nnot yet in its series table are added there first (with the dataset's default\nlayer; existing series rows are left alone).",
         "operationId": "write_dataset",
         "parameters": [
           {
@@ -10031,7 +10131,7 @@
     },
     "/v1/projects/{name}/datasets/{dataset}/inventory": {
       "put": {
-        "description": "Make sure a timeseries has its series inventory (ADR-0023), creating it if it\nhasn't: for timeseries registered before inventories were. Returns the inventory,\nempty until the platform's refresh fills it. System projects only.",
+        "description": "Make sure a timeseries has its series inventory (ADR-0023), creating it if it\nhasn't: for timeseries registered before inventories were. Returns the inventory,\nempty until it's refreshed (after the timeseries' next write).",
         "operationId": "ensure_inventory",
         "parameters": [
           {
@@ -10636,6 +10736,147 @@
           }
         ],
         "summary": "List Dataset Writes",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "post": {
+        "description": "Report a write committed to the dataset's table outside the API (ADR-0027):\nby a producer writing the catalog directly, or a fix made by hand.\n\nRecorded as the caller's, like a write through ``/data``, once the table has the\nsnapshot, and followed up the same way (a timeseries' inventory, a layer's\ntiles). Reporting the same snapshot again returns the recorded write (200).\n\nFor producers (service accounts, ADR-0020) and platform admins: everyone else's\nwrites go through the API and are recorded already.",
+        "operationId": "report_dataset_write",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Dataset name",
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "description": "Dataset name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Dataset",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            },
+            "description": "Already reported: the write as recorded"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Signed in, but without the project role this needs"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflicts with the project's current state"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "A Keycloak or Polaris call failed"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Provisioning or user lookup isn't configured, or Keycloak is down"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Report Dataset Write",
         "tags": [
           "datasets"
         ]

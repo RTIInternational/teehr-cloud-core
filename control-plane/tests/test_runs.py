@@ -79,6 +79,13 @@ class Lake:
         self.reads.append((ns, name, row_filter))
         if (ns, name) in self.data:
             table = self.data[(ns, name)]
+        elif name.endswith("_inventory"):  # a timeseries' inventory, not refreshed yet
+            table = pa.table(
+                {
+                    "series_key": pa.array([], pa.string()),
+                    "last_value_time": pa.array([], pa.timestamp("us", tz="UTC")),
+                }
+            )
         else:  # a run's table: the rows last written to it
             table = self.fake.written[(ns, name)][-1]
         if row_filter is not None:

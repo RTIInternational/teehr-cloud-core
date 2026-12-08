@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from src.config import Settings
 from src.delegation import Delegation, Sealer
@@ -23,6 +23,9 @@ from src.sessions import JOB, open_session, revoke
 GRANT_PREFIX = "tjg_"
 GRANT_TTL = timedelta(hours=24)
 ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
+#: A project's follow-up work after writes (src/drain.py): at most one at a time,
+#: outside the limit on a project's other jobs.
+DRAIN = "drain"
 
 
 class JobRefused(Exception):
@@ -47,16 +50,16 @@ def start_job(
     caller_session: uuid.UUID | None = None,
 ) -> Job:
     """Record and start a job acting as the caller: through ``caller_session``
-    when they used a personal token (its offline session can't be exchanged),
-    otherwise a session of its own, from exchanging their token first, so a job
-    never starts without a way to act as them. Raises DelegationError, KubeError,
-    JobRefused."""
+    when they used a personal token (its offline session can't be exchanged) or
+    the job follows another's (a load's drain), otherwise a session of its own,
+    from exchanging their token first, so a job never starts without a way to act
+    as them. Raises DelegationError, KubeError, JobRefused (not for a drain)."""
     active = session.scalar(
         select(func.count())
         .select_from(Job)
-        .where(Job.project_id == project.id, Job.status.in_(ACTIVE))
+        .where(Job.project_id == project.id, Job.status.in_(ACTIVE), Job.kind != DRAIN)
     )
-    if (active or 0) >= settings.max_active_jobs_per_project:
+    if kind != DRAIN and (active or 0) >= settings.max_active_jobs_per_project:
         raise JobRefused(
             f"'{project.name}' already has {active} jobs running; try again when "
             "one finishes"
@@ -98,13 +101,33 @@ def by_grant(session: Session, token: str) -> Job | None:
 
 
 def end(job: Job, status: JobStatus, error: str | None = None) -> None:
-    """Mark a job ended; its grant stops working, and its own session (not one it
-    shares, such as a personal token's) is revoked."""
+    """Mark a job ended; its grant stops working, and its own session (not a
+    personal token's) is revoked once no other active job uses it."""
     job.status = status
     job.error = error
     job.finished_at = datetime.now(UTC)
-    if job.session is not None and job.session.kind == JOB:
+    if job.session is not None and job.session.kind == JOB and not _shared(job):
         revoke(job.session)
+
+
+def _shared(job: Job) -> bool:
+    """Whether another active job acts through this job's session (a drain started
+    by a load's write); the last one to end revokes it."""
+    db = object_session(job)
+    if db is None:
+        return False
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(
+                Job.session_id == job.session_id,
+                Job.id != job.id,
+                Job.status.in_(ACTIVE),
+            )
+        )
+        or 0
+    ) > 0
 
 
 def reconcile(kube: Kube | None, job: Job) -> bool:
