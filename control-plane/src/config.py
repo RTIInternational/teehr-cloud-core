@@ -11,18 +11,22 @@ def _csv(value: str | None) -> tuple[str, ...]:
     return tuple(item.strip() for item in (value or "").split(",") if item.strip())
 
 
-def _node_selector(value: str | None) -> tuple[tuple[str, str], ...]:
+def _node_selector(
+    value: str | None, name: str = "JOB_NODE_SELECTOR"
+) -> tuple[tuple[str, str], ...]:
     """``key=value,...`` (as ``kubectl label``) as pairs."""
     pairs = []
     for item in _csv(value):
         key, sep, val = item.partition("=")
         if not sep or not key.strip():
-            raise ValueError(f"JOB_NODE_SELECTOR: expected key=value, got {item!r}")
+            raise ValueError(f"{name}: expected key=value, got {item!r}")
         pairs.append((key.strip(), val.strip()))
     return tuple(pairs)
 
 
-def _tolerations(value: str | None) -> tuple[tuple[str, str | None, str | None], ...]:
+def _tolerations(
+    value: str | None, name: str = "JOB_TOLERATIONS"
+) -> tuple[tuple[str, str | None, str | None], ...]:
     """``key[=value][:Effect],...`` (as ``kubectl taint``) as (key, value, effect):
     without a value, any value of the key; without an effect, every effect."""
     out = []
@@ -30,9 +34,7 @@ def _tolerations(value: str | None) -> tuple[tuple[str, str | None, str | None],
         rest, _, effect = item.partition(":")
         key, sep, val = rest.partition("=")
         if not key.strip():
-            raise ValueError(
-                f"JOB_TOLERATIONS: expected key[=value][:Effect], got {item!r}"
-            )
+            raise ValueError(f"{name}: expected key[=value][:Effect], got {item!r}")
         out.append((key.strip(), val.strip() if sep else None, effect.strip() or None))
     return tuple(out)
 
@@ -135,6 +137,14 @@ class Settings:
     # share nodes with the platform's services. Empty: any untainted node.
     job_node_selector: tuple[tuple[str, str], ...] = ()
     job_tolerations: tuple[tuple[str, str | None, str | None], ...] = ()
+    # A drain's pod (src/drain.py): follow-up work after writes, far lighter than a
+    # run, so it can run beside other work instead of on the run nodes. Each unset
+    # one falls back to its job_* setting.
+    drain_memory_request: str | None = None
+    drain_memory_limit: str | None = None
+    drain_cpu_request: str | None = None
+    drain_node_selector: tuple[tuple[str, str], ...] | None = None
+    drain_tolerations: tuple[tuple[str, str | None, str | None], ...] | None = None
     # DuckDB threads for a job's reads (S3 requests run on them); None: DuckDB's
     # default (the cores it sees).
     job_threads: int | None = None
@@ -252,6 +262,17 @@ def get_settings() -> Settings:
         job_cpu_request=os.getenv("JOB_CPU_REQUEST") or None,
         job_node_selector=_node_selector(os.getenv("JOB_NODE_SELECTOR")),
         job_tolerations=_tolerations(os.getenv("JOB_TOLERATIONS")),
+        drain_memory_request=os.getenv("DRAIN_MEMORY_REQUEST") or None,
+        drain_memory_limit=os.getenv("DRAIN_MEMORY_LIMIT") or None,
+        drain_cpu_request=os.getenv("DRAIN_CPU_REQUEST") or None,
+        drain_node_selector=_node_selector(
+            os.getenv("DRAIN_NODE_SELECTOR"), "DRAIN_NODE_SELECTOR"
+        )
+        or None,
+        drain_tolerations=_tolerations(
+            os.getenv("DRAIN_TOLERATIONS"), "DRAIN_TOLERATIONS"
+        )
+        or None,
         job_threads=int(os.getenv("JOB_THREADS") or 0) or None,
         run_rows_per_shard=int(os.getenv("RUN_ROWS_PER_SHARD") or 0) or None,
         job_ttl_seconds=int(os.getenv("JOB_TTL_SECONDS") or 86_400),
