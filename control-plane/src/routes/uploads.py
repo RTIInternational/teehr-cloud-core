@@ -642,10 +642,15 @@ def _timeseries_problems(
     if unit is None:
         if body.dataset.unit:
             bad(("dataset", "unit"), f"unknown unit '{body.dataset.unit}'")
-    elif canonical:
-        target = lookup(session, Unit, canonical, project.id)
-        if target is not None and target.dimension != unit.dimension:
-            bad(("dataset", "unit"), f"{unit.symbol} doesn't convert to {canonical}")
+    else:
+        dataset["unit"] = unit.symbol  # an alias: stored as its symbol
+        if canonical:
+            target = lookup(session, Unit, canonical, project.id)
+            if target is not None and target.dimension != unit.dimension:
+                bad(
+                    ("dataset", "unit"),
+                    f"{unit.symbol} doesn't convert to {canonical}",
+                )
     layer = (
         (existing.properties or {}).get("location_layer")
         if existing is not None

@@ -61,7 +61,7 @@ from src.dataset_types import (
     timeseries_columns,
 )
 from src.delegation import Delegation, Sealer, get_delegation, get_sealer
-from src.domains import convert, lookup
+from src.domains import convert, lookup, unit_symbol
 from src.errors import APIError, problem
 from src.expressions import (
     Factor,
@@ -396,7 +396,10 @@ def _timeseries_metadata(
     variable = lookup(session, Variable, body.variable, project.id)
     if variable is None:
         raise _unprocessable(f"unknown variable '{body.variable}'")
-    if body.unit is not None and body.unit != variable.canonical_unit:
+    if (
+        body.unit is not None
+        and unit_symbol(session, body.unit, project.id) != variable.canonical_unit
+    ):
         raise _unprocessable(
             f"'{body.variable}' is stored in {variable.canonical_unit}; register "
             "with that unit (writes in other units are converted)"
@@ -1878,6 +1881,7 @@ def _read_dataset(
         conversion = _conversion(session, project, stored_unit, unit)
         if isinstance(conversion, str):
             return _unit_problem(conversion)
+        unit = unit_symbol(session, unit, project.id) or unit  # an alias: as its symbol
         if results is None:
             factors = {"value": conversion}
         else:

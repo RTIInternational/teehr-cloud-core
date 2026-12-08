@@ -28,7 +28,40 @@ def visible(model: DomainModel, project_id: uuid.UUID | None):
 
 
 def lookup(session: Session, model, name: str, project_id: uuid.UUID | None):
-    return session.scalar(visible(model, project_id).where(key_column(model) == name))
+    """The row named ``name`` in a scope; a unit also by any of its aliases (ADR-0005:
+    CF/UDUNITS spellings are accepted wherever a unit is given)."""
+    found = session.scalar(visible(model, project_id).where(key_column(model) == name))
+    if found is None and model is Unit and name:
+        for unit in session.scalars(visible(Unit, project_id)):
+            if name in (unit.aliases or ()):
+                return unit
+    return found
+
+
+def unit_symbol(
+    session: Session, name: str, project_id: uuid.UUID | None
+) -> str | None:
+    """The symbol of the unit ``name`` (a symbol or an alias), or None if unknown."""
+    unit = lookup(session, Unit, name, project_id)
+    return unit.symbol if unit is not None else None
+
+
+def unit_names_taken(
+    session: Session, names: list[str], project_id: uuid.UUID | None
+) -> list[str]:
+    """Which of a new unit's ``names`` (its symbol and aliases) already name a unit
+    where it would be visible, by symbol or alias: for a project unit, in public or
+    that project; for a public unit, anywhere."""
+    query = select(Unit)
+    if project_id is not None:
+        query = query.where(
+            or_(Unit.project_id.is_(None), Unit.project_id == project_id)
+        )
+    known: set[str] = set()
+    for unit in session.scalars(query):
+        known.add(unit.symbol)
+        known.update(unit.aliases or ())
+    return sorted(set(names) & known)
 
 
 def taken(session: Session, model, name: str, project_id: uuid.UUID | None) -> bool:

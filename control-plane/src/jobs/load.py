@@ -284,14 +284,16 @@ def _described(client: GrantClient, project: str, name: str) -> dict:
 
 def _units(client: GrantClient, project: str, given: str, canonical: str):
     """(the unit values arrive in, the dataset's unit), checked as writes check
-    them; a project's unit wins over a public one of the same symbol."""
+    them, by symbol or alias; a project's unit wins over a public one of the same
+    name."""
     resp = client.api("GET", "/domains/units", params={"project": project})
     if resp.status_code != 200:
         raise LoadFailed([f"units: {_problem(resp)}"])
-    found = {
-        u["symbol"]: SimpleNamespace(**u)
-        for u in sorted(resp.json(), key=lambda u: u.get("project") is not None)
-    }
+    found: dict[str, SimpleNamespace] = {}
+    for u in sorted(resp.json(), key=lambda u: u.get("project") is not None):
+        unit = SimpleNamespace(**u)
+        for name in (u["symbol"], *(u.get("aliases") or ())):
+            found[name] = unit
     source, target = found.get(given), found.get(canonical)
     if source is None or target is None:
         raise LoadFailed([f"unknown unit '{given if source is None else canonical}'"])
