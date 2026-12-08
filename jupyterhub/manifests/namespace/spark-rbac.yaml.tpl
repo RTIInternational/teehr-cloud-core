@@ -26,3 +26,12 @@ subjects:
 - kind: ServiceAccount
   name: jupyter
   namespace: ${var.jupyterNamespace}
+---
+# What teehr runs Spark executors as (spark.kubernetes.authenticate.executor
+# .serviceAccountName). Executors don't call the Kubernetes API: no role.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spark
+  namespace: ${var.jupyterNamespace}
+automountServiceAccountToken: false
