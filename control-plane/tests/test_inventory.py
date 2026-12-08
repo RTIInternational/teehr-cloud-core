@@ -63,11 +63,11 @@ def test_a_system_timeseries_gets_its_inventory(client, tables, public):  # noqa
     ]  # fmt: skip
 
 
-def test_a_tenant_timeseries_has_none(client, tables):  # noqa: F811
+def test_a_tenant_timeseries_has_one_too(client, tables):  # noqa: F811
     resp = register_flood(client)
     assert resp.status_code == 201, resp.text
-    assert resp.json()["timeseries"]["inventory"] is None
-    assert "usgs_obs_inventory" not in [c[3] for c in tables.calls]
+    assert resp.json()["timeseries"]["inventory"] == "usgs_obs_inventory"
+    assert ("flood", "usgs_obs_inventory") in [(c[2], c[3]) for c in tables.calls]
 
 
 def test_a_failed_inventory_drops_the_new_tables(client, tables, public):  # noqa: F811
@@ -115,13 +115,13 @@ def test_ensure_makes_a_missing_inventory_once(client, tables, db_url, public): 
     assert len([c for c in tables.calls if c[0] == "create"]) == creates  # nothing new
 
 
-def test_ensure_is_for_timeseries_in_system_projects(client, tables, public):  # noqa: F811
+def test_ensure_is_for_timeseries(client, tables, public):  # noqa: F811
     assert register(client).status_code == 201
     resp = client.put(f"{PUBLIC}/usgs_obs_series/inventory", headers=ROOT)
     assert resp.status_code == 422 and "isn't a timeseries" in resp.text
     assert register_flood(client).status_code == 201
     resp = client.put("/v1/projects/flood/datasets/usgs_obs/inventory", headers=ALICE)
-    assert resp.status_code == 422 and "system projects only" in resp.text
+    assert resp.status_code == 200 and resp.json()["name"] == "usgs_obs_inventory"
 
 
 def test_an_inventory_goes_with_its_timeseries(client, tables, public):  # noqa: F811

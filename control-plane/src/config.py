@@ -150,6 +150,9 @@ class Settings:
     run_shards_per_pod: int = 8
     # Jobs one project may have queued or running at once.
     max_active_jobs_per_project: int = 2
+    # A dataset's follow-up work after a write (src/drain.py) waits until it has
+    # had no write for this long, so writes in a burst are followed up once.
+    drain_settle_seconds: int = 120
     internal_url: str = "http://teehr-control-plane:8000"
     # Encrypts the refresh tokens jobs act as their callers with (any string; a
     # key is derived from it).
@@ -258,6 +261,7 @@ def get_settings() -> Settings:
             os.getenv("SHARD_HEARTBEAT_LAPSE_SECONDS") or 300
         ),
         max_active_jobs_per_project=int(os.getenv("MAX_ACTIVE_JOBS_PER_PROJECT") or 2),
+        drain_settle_seconds=int(os.getenv("DRAIN_SETTLE_SECONDS") or 120),
         internal_url=os.getenv("CONTROL_PLANE_INTERNAL_URL")
         or "http://teehr-control-plane:8000",
         job_token_key=os.getenv("JOB_TOKEN_KEY") or None,

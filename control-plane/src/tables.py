@@ -506,6 +506,10 @@ class PolarisTables:
         tables._distinct_threads = Settings.distinct_threads
         return tables
 
+    def catalog(self, token: Token) -> Catalog:
+        """The catalog as ``token``'s holder (a function: asked on every request)."""
+        return self._catalog(token)
+
     def _catalog(self, token: Token) -> Catalog:
         if callable(token):
             auth = {"type": "custom", "impl": f"{__name__}.TokenAuth",

@@ -13,6 +13,7 @@ import traceback
 
 import httpx
 
+from src.jobs.drain import drain
 from src.jobs.load import GrantClient, LoadFailed, load_upload
 from src.jobs.logship import ship_logs
 from src.jobs.run import run_evaluation, work_shards
@@ -49,6 +50,10 @@ def run(job_id: str) -> int:
             result = run_evaluation(client, task)
         elif task["kind"] == "tiles":
             result = build_tiles(client, task)
+        elif task["kind"] == "drain":
+            # Its last ask ends it (src/drain.py): its logs go before each ask, and
+            # the finish below is refused, harmlessly.
+            result = drain(client, task, shipped.flush)
         else:
             raise LoadFailed([f"unknown job kind '{task['kind']}'"])
     except LoadFailed as exc:

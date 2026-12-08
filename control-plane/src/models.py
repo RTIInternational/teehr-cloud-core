@@ -153,6 +153,9 @@ class Dataset(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # The latest write whose follow-up work (a timeseries' inventory, a layer's
+    # tiles) hasn't been done; null when there's none (src/drain.py).
+    pending_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DatasetWrite(Base):
