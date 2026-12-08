@@ -15,12 +15,13 @@ from src.jobs.load import GrantClient
 from src.main import app
 from src.models import Dataset, DelegatedSession, Job, JobStatus
 from src.sessions import JOB
-from tests.test_datasets import ALICE
+from tests.test_datasets import add_member
 from tests.test_datasets import tables as tables  # noqa: F401  (fixture)
 from tests.test_ingest import db, grant_of
 from tests.test_ingest import jobs as jobs  # noqa: F401  (fixture)
 from tests.test_layers import layer, timeseries
 from tests.test_uploads import staging as staging  # noqa: F401  (fixture)
+from tests.test_writes import PRODUCER
 
 SNAPSHOT = 9_000_000_000_000_000_001
 DATASETS = "/v1/projects/flood/datasets"
@@ -31,6 +32,7 @@ def lake(client, tables, jobs):  # noqa: F811
     tables.snapshot = SNAPSHOT + 5
     timeseries(client, "obs")
     layer(client, "gauges")
+    add_member(client, "ingest-sa", "write")
     return jobs[0]
 
 
@@ -45,7 +47,7 @@ def report(client, dataset, snapshot=SNAPSHOT):
     return client.post(
         f"{DATASETS}/{dataset}/writes",
         json={"mode": "upsert", "rows": 1, "snapshot_id": snapshot},
-        headers=ALICE,
+        headers=PRODUCER,
     )
 
 

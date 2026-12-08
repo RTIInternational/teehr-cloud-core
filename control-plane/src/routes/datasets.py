@@ -154,6 +154,10 @@ router = APIRouter(prefix="/v1/projects/{name}/datasets", tags=["datasets"])
 
 TablesDep = Annotated[Tables | None, Depends(get_tables)]
 
+#: Keycloak's username for a client's service account (``service-account-<client>``);
+#: a user can't take it.
+SERVICE_ACCOUNT_PREFIX = "service-account-"
+
 
 class Drains:
     """What starting a project's drain needs (src/drain.py)."""
@@ -1402,10 +1406,22 @@ def report_dataset_write(
     Recorded as the caller's, like a write through ``/data``, once the table has the
     snapshot, and followed up the same way (a timeseries' inventory, a layer's
     tiles). Reporting the same snapshot again returns the recorded write (200).
+
+    For producers (service accounts, ADR-0020) and platform admins: everyone else's
+    writes go through the API and are recorded already.
     """
     project, my_role = _authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
+    if not (
+        (identity.username or "").startswith(SERVICE_ACCOUNT_PREFIX)
+        or identity.has_any_role(settings.admin_roles)
+    ):
+        raise APIError(
+            status.HTTP_403_FORBIDDEN,
+            "Only service accounts and platform admins report writes: writes through "
+            "the API are recorded already",
+        )
     tables = _require_tables(tables)
     record = _dataset(session, project, dataset)
     try:
