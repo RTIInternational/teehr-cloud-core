@@ -5,6 +5,7 @@ name: jupyterhub-profile-list-local
 environments:
   - local
 dependencies:
+  - deploy.jupyter-namespace
   - build.teehr-jupyter-driver-image-edge
 spec:
   manifestTemplates:
