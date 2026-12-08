@@ -37,3 +37,9 @@ spec:
       podSelector:
         matchExpressions:
         - {key: app, operator: In, values: [polaris, keycloak, teehr-api, local-s3]}
+    # Their service ports only: not Polaris's management port (8182).
+    ports:
+    - {port: 8181, protocol: TCP}
+    - {port: 8080, protocol: TCP}
+    - {port: 8000, protocol: TCP}
+    - {port: 9000, protocol: TCP}

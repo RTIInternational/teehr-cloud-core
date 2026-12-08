@@ -233,6 +233,12 @@ spec:
             podSelector:
               matchExpressions:
               - {key: app, operator: In, values: [polaris, keycloak, teehr-api, teehr-control-plane, xpublish-api, local-s3]}
+          # Their service ports only: not Polaris's management port (8182).
+          ports:
+          - {port: 8181, protocol: TCP}
+          - {port: 8080, protocol: TCP}
+          - {port: 8000, protocol: TCP}
+          - {port: 9000, protocol: TCP}
         - to:
           - namespaceSelector:
               matchLabels:
@@ -240,6 +246,8 @@ spec:
             podSelector:
               matchLabels:
                 app.kubernetes.io/name: trino
+          ports:
+          - {port: 8080, protocol: TCP}
         # Spark executors in this namespace, and the Kubernetes API, which
         # Spark starts them through (the jupyter service account's role).
         - to:
@@ -544,6 +552,12 @@ spec:
             podSelector:
               matchExpressions:
               - {key: app, operator: In, values: [polaris, keycloak, teehr-api, teehr-control-plane, xpublish-api, local-s3]}
+          # Their service ports only: not Polaris's management port (8182).
+          ports:
+          - {port: 8181, protocol: TCP}
+          - {port: 8080, protocol: TCP}
+          - {port: 8000, protocol: TCP}
+          - {port: 9000, protocol: TCP}
         - to:
           - namespaceSelector:
               matchLabels:
@@ -551,6 +565,8 @@ spec:
             podSelector:
               matchLabels:
                 app.kubernetes.io/name: trino
+          ports:
+          - {port: 8080, protocol: TCP}
         # Spark executors in this namespace, and the Kubernetes API, which
         # Spark starts them through (the jupyter service account's role).
         - to:
