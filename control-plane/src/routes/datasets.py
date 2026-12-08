@@ -41,6 +41,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from src import drain
 from src.auth import Identity
 from src.config import Settings
 from src.dataset_types import (
@@ -59,6 +60,7 @@ from src.dataset_types import (
     series_columns,
     timeseries_columns,
 )
+from src.delegation import Delegation, Sealer, get_delegation, get_sealer
 from src.domains import convert, lookup
 from src.errors import APIError, problem
 from src.expressions import (
@@ -89,12 +91,12 @@ from src.geometry import (
     with_geoarrow,
     with_geoparquet,
 )
+from src.kube import Kube, get_kube
 from src.models import (
     Dataset,
     DatasetWrite,
     Period,
     Project,
-    ProjectKind,
     ProjectStatus,
     Role,
     Unit,
@@ -155,6 +157,31 @@ TablesDep = Annotated[Tables | None, Depends(get_tables)]
 #: Keycloak's username for a client's service account (``service-account-<client>``);
 #: a user can't take it.
 SERVICE_ACCOUNT_PREFIX = "service-account-"
+
+
+class Drains:
+    """What starting a project's drain needs (src/drain.py)."""
+
+    def __init__(
+        self,
+        settings: SettingsDep,
+        kube: Annotated[Kube | None, Depends(get_kube)],
+        delegation: Annotated[Delegation | None, Depends(get_delegation)],
+        sealer: Annotated[Sealer | None, Depends(get_sealer)],
+    ):
+        self.settings, self.kube = settings, kube
+        self.delegation, self.sealer = delegation, sealer
+
+    def follow(self, session: Session, project: Project, identity: Identity) -> None:
+        """After a committed write that marked its dataset: a drain, as the writer."""
+        drain.ensure(
+            session, self.settings, self.kube, self.delegation, self.sealer, project,
+            caller=identity.subject, caller_token=identity.token,
+            caller_session=identity.session_id,
+        )  # fmt: skip
+
+
+DrainsDep = Annotated[Drains, Depends()]
 DatasetName = Annotated[
     str, Path(pattern=PROJECT_NAME_PATTERN, description="Dataset name")
 ]
@@ -524,11 +551,8 @@ def _create_timeseries(
     return DatasetOut.model_validate(dataset)
 
 
-def _inventory_name(project: Project, timeseries: str) -> str | None:
-    """A timeseries' inventory: in system projects, whose platform flows refresh them
-    (ADR-0023); None elsewhere."""
-    if project.kind != ProjectKind.SYSTEM:
-        return None
+def _inventory_name(project: Project, timeseries: str) -> str:
+    """A timeseries' inventory (ADR-0023), refreshed after its writes (src/drain.py)."""
     return f"{timeseries}_inventory"
 
 
@@ -577,7 +601,7 @@ def ensure_inventory(
 ) -> DatasetOut:
     """Make sure a timeseries has its series inventory (ADR-0023), creating it if it
     hasn't: for timeseries registered before inventories were. Returns the inventory,
-    empty until the platform's refresh fills it. System projects only."""
+    empty until it's refreshed (after the timeseries' next write)."""
     project, my_role = _authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
@@ -586,8 +610,6 @@ def ensure_inventory(
     if record.kind != TIMESERIES:
         raise _unprocessable(f"'{record.name}' isn't a timeseries")
     inventory_name = _inventory_name(project, record.name)
-    if inventory_name is None:
-        raise _unprocessable("series inventories are kept in system projects only")
     existing = session.scalar(
         select(Dataset).where(
             Dataset.project_id == project.id, Dataset.name == inventory_name
@@ -961,6 +983,7 @@ def write_dataset(
     identity: IdentityDep,
     settings: SettingsDep,
     tables: TablesDep,
+    drains: DrainsDep,
     mode: Annotated[
         Literal["append", "overwrite", "upsert"] | None,
         Query(
@@ -1007,7 +1030,8 @@ def write_dataset(
         ),
     ] = None,
 ) -> WriteOut:
-    """Write rows to a dataset, as the caller. One snapshot per request.
+    """Write rows to a dataset, as the caller. One snapshot per request. A
+    timeseries' inventory and a layer's tiles follow once its writes settle.
 
     For a timeseries, values are converted to the dataset's unit, and series keys
     not yet in its series table are added there first (with the dataset's default
@@ -1146,8 +1170,11 @@ def write_dataset(
         written_by=identity.subject,
     )
     session.add(write)
+    follows = drain.mark(record)
     session.commit()
     session.refresh(write)
+    if follows:
+        drains.follow(session, project, identity)
     return WriteOut.model_validate(write)
 
 
@@ -1371,12 +1398,14 @@ def report_dataset_write(
     identity: IdentityDep,
     settings: SettingsDep,
     tables: TablesDep,
+    drains: DrainsDep,
 ) -> WriteOut:
     """Report a write committed to the dataset's table outside the API (ADR-0027):
     by a producer writing the catalog directly, or a fix made by hand.
 
     Recorded as the caller's, like a write through ``/data``, once the table has the
-    snapshot. Reporting the same snapshot again returns the recorded write (200).
+    snapshot, and followed up the same way (a timeseries' inventory, a layer's
+    tiles). Reporting the same snapshot again returns the recorded write (200).
 
     For producers (service accounts, ADR-0020) and platform admins: everyone else's
     writes go through the API and are recorded already.
@@ -1401,8 +1430,11 @@ def report_dataset_write(
         )
     except TableForbidden as exc:
         raise _forbidden(project, my_role, Role.READ) from exc
+    follows = new and drain.mark(record)
     session.commit()
     session.refresh(write)
+    if follows:
+        drains.follow(session, project, identity)
     if not new:
         response.status_code = status.HTTP_200_OK
     return WriteOut.model_validate(write)

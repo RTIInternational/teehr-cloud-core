@@ -137,6 +137,16 @@ class GrantClient:
     def finish_tiles(self, build: str, status: str, **outcome) -> None:
         self._grant("POST", f"tiles/{build}/finish", json={"status": status, **outcome})
 
+    def drain_next(self, skip: list[str]) -> dict:
+        """A drain's next work (src/drain.py): ``datasets``, ``wait`` or ``done``
+        (the drain has been ended)."""
+        return self._grant("POST", "drain/next", json={"skip": skip}).json()
+
+    def drain_done(self, dataset: str, pending_at: str) -> None:
+        self._grant(
+            "POST", "drain/done", json={"dataset": dataset, "pending_at": pending_at}
+        )
+
     def finish(self, status: str, **outcome) -> None:
         try:
             self._grant("POST", "finish", json={"status": status, **outcome})

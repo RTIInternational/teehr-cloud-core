@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src import job_logs, sessions, shards
+from src import drain, job_logs, sessions, shards
 from src.config import Settings
 from src.dataset_types import LAYER, TABLE
 from src.delegation import (
@@ -47,7 +47,7 @@ from src.delegation import (
     get_sealer,
 )
 from src.errors import APIError
-from src.jobs import by_grant, end
+from src.jobs import DRAIN, by_grant, end
 from src.kube import Kube, KubeError, get_kube
 from src.models import (
     Dataset,
@@ -396,13 +396,17 @@ def record_write(
     body: WriteReport,
     job: JobDep,
     session: SessionDep,
+    settings: SettingsDep,
     delegation: Annotated[Delegation | None, Depends(get_delegation)],
     sealer: Annotated[Sealer | None, Depends(get_sealer)],
     tables: Annotated[Tables | None, Depends(get_tables)],
+    kube: Annotated[Kube | None, Depends(get_kube)],
 ) -> dict:
     """Record a write the job committed (ADR-0016) to one of its run's tables or
     its upload's dataset, once its snapshot is on the table. Reporting the same
-    snapshot again is a no-op."""
+    snapshot again is a no-op. A load's timeseries is then followed up by the
+    project's drain (its inventory; a load builds a layer's tiles itself), acting
+    through the load's session."""
     own = _job_datasets(session, job)
     if not own:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "The job writes no datasets")
@@ -423,14 +427,20 @@ def record_write(
         return _caller_token(job, session, delegation, sealer)[0]
 
     try:
-        done, _ = record_reported(
+        done, new = record_reported(
             session, tables, token, project, record, body, job.created_by
         )
     except TableError as exc:
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, "The catalog could not be read"
         ) from exc
+    follows = new and record.kind != LAYER and drain.mark(record)
     session.commit()
+    if follows and job.session_id is not None:
+        drain.ensure(
+            session, settings, kube, delegation, sealer, project,
+            caller=job.created_by, caller_session=job.session_id,
+        )  # fmt: skip
     return {"id": str(done.id), "snapshot_id": done.snapshot_id}
 
 
@@ -635,10 +645,13 @@ def start_tiles(
     session: SessionDep,
     tiles: Annotated[Staging | None, Depends(get_tiles)],
 ) -> dict:
-    """A load that wrote a layer builds its tiles in its own pod: record the build and
-    say where its archive goes. 503 when tiles aren't configured."""
-    if job.kind != "upload":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a load builds tiles here")
+    """A load that wrote a layer, or a drain following up a layer's writes, builds
+    its tiles in its own pod: record the build and say where its archive goes. 503
+    when tiles aren't configured."""
+    if job.kind not in ("upload", DRAIN):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only a load or a drain builds tiles here"
+        )
     if tiles is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No tiles bucket")
     project = session.get(Project, job.project_id)
@@ -673,10 +686,48 @@ def finish_tiles(
     session: SessionDep,
     tiles: Annotated[Staging | None, Depends(get_tiles)],
 ) -> Response:
-    """How a load's tiles build went."""
+    """How a load's or a drain's tiles build went."""
     build = session.get(LayerTiles, build_id)
     if build is None or build.job_id != job.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such build")
     finish_build(session, tiles, build, body.status, body.result, body.error)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class DrainNext(BaseModel):
+    skip: list[str] = Field(default_factory=list, max_length=10_000)
+
+
+@router.post("/drain/next")
+def drain_next(
+    body: DrainNext, job: JobDep, session: SessionDep, settings: SettingsDep
+) -> dict:
+    """A drain's next work (src/drain.py): datasets to follow up, a wait while
+    pending ones settle, or ``done``, when nothing is pending but ``skip`` (those it
+    couldn't do): the drain is then ended, and its grant stops."""
+    if job.kind != DRAIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not a drain")
+    work = drain.next_work(session, settings, job, set(body.skip))
+    if work is None:
+        end(job, JobStatus.SUCCEEDED)
+        session.commit()
+        return {"done": True}
+    session.commit()
+    return work
+
+
+class DrainDone(BaseModel):
+    dataset: str = Field(min_length=1, max_length=60)
+    pending_at: datetime
+
+
+@router.post("/drain/done", status_code=status.HTTP_204_NO_CONTENT)
+def drain_done(body: DrainDone, job: JobDep, session: SessionDep) -> Response:
+    """A drain followed up a dataset: its pending mark is cleared, unless it was
+    written again meanwhile."""
+    if job.kind != DRAIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not a drain")
+    drain.done(session, job, body.dataset, body.pending_at)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -9714,7 +9714,7 @@
         ]
       },
       "post": {
-        "description": "Write rows to a dataset, as the caller. One snapshot per request.\n\nFor a timeseries, values are converted to the dataset's unit, and series keys\nnot yet in its series table are added there first (with the dataset's default\nlayer; existing series rows are left alone).",
+        "description": "Write rows to a dataset, as the caller. One snapshot per request. A\ntimeseries' inventory and a layer's tiles follow once its writes settle.\n\nFor a timeseries, values are converted to the dataset's unit, and series keys\nnot yet in its series table are added there first (with the dataset's default\nlayer; existing series rows are left alone).",
         "operationId": "write_dataset",
         "parameters": [
           {
@@ -10131,7 +10131,7 @@
     },
     "/v1/projects/{name}/datasets/{dataset}/inventory": {
       "put": {
-        "description": "Make sure a timeseries has its series inventory (ADR-0023), creating it if it\nhasn't: for timeseries registered before inventories were. Returns the inventory,\nempty until the platform's refresh fills it. System projects only.",
+        "description": "Make sure a timeseries has its series inventory (ADR-0023), creating it if it\nhasn't: for timeseries registered before inventories were. Returns the inventory,\nempty until it's refreshed (after the timeseries' next write).",
         "operationId": "ensure_inventory",
         "parameters": [
           {
@@ -10741,7 +10741,7 @@
         ]
       },
       "post": {
-        "description": "Report a write committed to the dataset's table outside the API (ADR-0027):\nby a producer writing the catalog directly, or a fix made by hand.\n\nRecorded as the caller's, like a write through ``/data``, once the table has the\nsnapshot. Reporting the same snapshot again returns the recorded write (200).\n\nFor producers (service accounts, ADR-0020) and platform admins: everyone else's\nwrites go through the API and are recorded already.",
+        "description": "Report a write committed to the dataset's table outside the API (ADR-0027):\nby a producer writing the catalog directly, or a fix made by hand.\n\nRecorded as the caller's, like a write through ``/data``, once the table has the\nsnapshot, and followed up the same way (a timeseries' inventory, a layer's\ntiles). Reporting the same snapshot again returns the recorded write (200).\n\nFor producers (service accounts, ADR-0020) and platform admins: everyone else's\nwrites go through the API and are recorded already.",
         "operationId": "report_dataset_write",
         "parameters": [
           {

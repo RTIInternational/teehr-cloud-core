@@ -48,7 +48,7 @@ def test_observed_instant_streamflow(client, tables):
         "location_layer": None,
         "time_partition": "month",
         "source": "USGS NWIS",
-        "inventory": None,  # a tenant project: no series inventory (ADR-0023)
+        "inventory": "usgs_obs_inventory",
     }
     assert names(body["columns"]) == ["series_key", "value_time", "value"]
     assert body["key_columns"] == ["series_key", "value_time"]
@@ -60,7 +60,11 @@ def test_observed_instant_streamflow(client, tables):
     assert layout.properties["teehr.unit"] == "m3/s"
 
     # Its series table was created first and registered too.
-    assert [c[3] for c in tables.calls] == ["usgs_obs_series", "usgs_obs"]
+    assert [c[3] for c in tables.calls] == [
+        "usgs_obs_series",
+        "usgs_obs",
+        "usgs_obs_inventory",
+    ]
     series = client.get(f"{DATASETS}/usgs_obs_series", headers=ALICE).json()
     assert series["kind"] == "series" and series["key_columns"] == ["series_key"]
     assert names(series["columns"])[:5] == [
