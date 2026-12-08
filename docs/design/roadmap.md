@@ -1,8 +1,8 @@
 # Platform refactor roadmap (phase index)
 
-- **Status:** Phase 0 gate met — ADRs ratified 2026-11-13; four spikes resolved; design artifacts drafted. Next: Phase 1.
-- **Date:** 2026-11-11
-- **Issue:** [#133](https://github.com/RTIInternational/teehr-cloud-core/issues/133)
+- **Status:** Phases 0–5 built and on use1 (dark launch); 6 mostly done; 7 in progress; 8 and 9 not started. See [Status](#status).
+- **Date:** 2026-11-11; status updated 2026-12-07
+- **Issues:** [#133](https://github.com/RTIInternational/teehr-cloud-core/issues/133) (Phase 0), [#148](https://github.com/RTIInternational/teehr-cloud-core/issues/148) (the build; its checklist is kept current)
 
 > **Canonical source:** the full, team-facing plan — with goals, gates, risks, and open
 > decisions in detail — lives in the **[Phased Plan artifact](https://claude.ai/artifact/NDYWNmX5biKrBvPuZAdsNE)**.
@@ -30,6 +30,20 @@ existing warehouse data** — it is copied into the `public` project in the targ
 | **7** | Migrate core, harden, cut over | Port data (not code) to the new model; run legacy alongside until parity; retire legacy. |
 | **8** | Synchronous (inline) submission | Add in-request execution + size-based routing (inline vs job). Deferred until here by design. |
 | **9** | Lighten & split `teehr` | Publish a dependency-light core (metric kernels + data model, Spark optional); heavy pieces move to the platform. |
+
+## Status
+
+As of 2026-12-07; [#148](https://github.com/RTIInternational/teehr-cloud-core/issues/148) has the detail.
+
+| Phase | Status |
+| --- | --- |
+| **0** | Done (ADRs ratified 2026-11-13). |
+| **1–3** | Done; on use1 since 2026-11-16, project creation limited to admins (#171). |
+| **4–5** | Built and in daily use on use1 (platform evaluations run on a schedule); no formal gate run. |
+| **6** | SDK, CLI, MCP (ADR-0024 phase 1), the projects web UI and project dashboards done. Left: Jupyter writes through the API; MCP hosting. |
+| **7** | Legacy data in `public`; v1 ingests (USGS, NWM streamflow, NWPS, NRDS), series inventory, derived tables, maintenance and layer tiles on schedules; the forecast, retrospective, NWMD and data dashboards on the v1 API. Left before cutover: gridded/forcing data in v1; retiring legacy flows, the legacy API and the `teehr` namespace; #167 and #206 before opening projects to users; ratifying ADRs 0015 and 0021–0026. |
+| **8** | Not started. |
+| **9** | `teehr-core` exists and adopters pin it by commit; publishing waits for cutover. |
 
 ## Sequencing
 
