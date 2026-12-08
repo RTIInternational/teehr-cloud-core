@@ -145,6 +145,7 @@ from src.tables import (
     get_tables,
 )
 from src.tiles import layer_prefix
+from src.write_reports import WriteReportIn, record_reported
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/projects/{name}/datasets", tags=["datasets"])
@@ -1343,6 +1344,52 @@ def list_dataset_writes(
         .limit(limit)
     )
     return [WriteOut.model_validate(w) for w in rows]
+
+
+@router.post(
+    "/{dataset}/writes",
+    operation_id="report_dataset_write",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **_errors(401, 403, 404, 409, 502, 503),
+        200: {
+            "model": WriteOut,
+            "description": "Already reported: the write as recorded",
+        },
+    },
+)
+def report_dataset_write(
+    name: ProjectName,
+    dataset: DatasetName,
+    body: WriteReportIn,
+    response: Response,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    tables: TablesDep,
+) -> WriteOut:
+    """Report a write committed to the dataset's table outside the API (ADR-0027):
+    by a producer writing the catalog directly, or a fix made by hand.
+
+    Recorded as the caller's, like a write through ``/data``, once the table has the
+    snapshot. Reporting the same snapshot again returns the recorded write (200).
+    """
+    project, my_role = _authorize_dataset_op(
+        session, name, identity, settings, Role.WRITE
+    )
+    tables = _require_tables(tables)
+    record = _dataset(session, project, dataset)
+    try:
+        write, new = record_reported(
+            session, tables, identity.token, project, record, body, identity.subject
+        )
+    except TableForbidden as exc:
+        raise _forbidden(project, my_role, Role.READ) from exc
+    session.commit()
+    session.refresh(write)
+    if not new:
+        response.status_code = status.HTTP_200_OK
+    return WriteOut.model_validate(write)
 
 
 NEXT_CURSOR = "X-Next-Cursor"

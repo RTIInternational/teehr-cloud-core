@@ -48,6 +48,7 @@ OPERATION_IDS = {
     "delete_dataset",
     "write_dataset",
     "list_dataset_writes",
+    "report_dataset_write",
     "read_dataset",
     "read_dataset_distinct",
     "read_dataset_coverage",

@@ -51,7 +51,6 @@ from src.jobs import by_grant, end
 from src.kube import Kube, KubeError, get_kube
 from src.models import (
     Dataset,
-    DatasetWrite,
     Job,
     JobStatus,
     LayerTiles,
@@ -66,6 +65,7 @@ from src.staging import Staging, get_staging, get_tiles
 from src.tables import TableError, TableExists, Tables, get_tables
 from src.tiles import finish_build, object_key
 from src.tiles import record_finish as tiles_finished
+from src.write_reports import WriteReportIn, record_reported
 
 router = APIRouter(prefix="/v1/job-grants", include_in_schema=False)
 log = logging.getLogger(__name__)
@@ -365,16 +365,8 @@ def run_table(
     return {"dataset": name, "created": True}
 
 
-class WriteReport(BaseModel):
+class WriteReport(WriteReportIn):
     dataset: str = Field(max_length=255)
-    mode: Literal["append", "overwrite", "upsert"]
-    filter: str | None = Field(default=None, max_length=2000)
-    rows: int = Field(ge=0)
-    snapshot_id: int
-    months: list[str] | None = Field(default=None, max_length=100_000)
-    unit: str | None = Field(default=None, max_length=64)
-    series_added: int | None = Field(default=None, ge=0)
-    notes: list[str] | None = Field(default=None, max_length=100)
 
 
 def _job_datasets(session: Session, job: Job) -> set[str]:
@@ -426,40 +418,18 @@ def record_write(
     )
     if record is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No dataset '{body.dataset}'")
-    done = session.scalar(
-        select(DatasetWrite).where(
-            DatasetWrite.dataset_id == record.id,
-            DatasetWrite.snapshot_id == body.snapshot_id,
+
+    def token() -> str:  # only if the snapshot is new
+        return _caller_token(job, session, delegation, sealer)[0]
+
+    try:
+        done, _ = record_reported(
+            session, tables, token, project, record, body, job.created_by
         )
-    )
-    if done is None:
-        token, _ = _caller_token(job, session, delegation, sealer)
-        try:
-            found = tables.has_snapshot(
-                token, project.name, body.dataset, body.snapshot_id
-            )
-        except TableError as exc:
-            raise HTTPException(
-                status.HTTP_502_BAD_GATEWAY, "The catalog could not be read"
-            ) from exc
-        if not found:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"'{body.dataset}' has no snapshot {body.snapshot_id}",
-            )
-        done = DatasetWrite(
-            dataset_id=record.id,
-            mode=body.mode,
-            filter=body.filter,
-            rows=body.rows,
-            months=body.months,
-            unit=body.unit,
-            series_added=body.series_added,
-            notes=body.notes,
-            snapshot_id=body.snapshot_id,
-            written_by=job.created_by,
-        )
-        session.add(done)
+    except TableError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, "The catalog could not be read"
+        ) from exc
     session.commit()
     return {"id": str(done.id), "snapshot_id": done.snapshot_id}
 

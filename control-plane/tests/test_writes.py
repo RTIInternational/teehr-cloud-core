@@ -309,3 +309,56 @@ def test_a_token_function_is_asked_on_every_catalog_request(monkeypatch):
     request = requests.Request("GET", "http://polaris.test/v1/config").prepare()
     for expected in ("Bearer first", "Bearer second"):
         assert catalog._session.auth(request).headers["Authorization"] == expected
+
+
+REPORTS = "/v1/projects/flood/datasets/obs/writes"
+
+
+def report(client, headers=ALICE, **fields):
+    body = {"mode": "upsert", "rows": 5, "snapshot_id": 9_000_000_000_000_000_001,
+            "months": ["2026-01"], "series_added": 2, **fields}  # fmt: skip
+    return client.post(REPORTS, json=body, headers=headers)
+
+
+def test_a_reported_write_is_recorded_once(client, obs):
+    obs.snapshot = 9_000_000_000_000_000_001
+    first = report(client)
+    assert first.status_code == 201
+    body = first.json()
+    assert body["written_by"] == "alice" and body["rows"] == 5
+    assert body["months"] == ["2026-01"] and body["series_added"] == 2
+    name, _, project, dataset = obs.calls[-1]
+    assert (name, project, dataset) == ("has_snapshot", "flood", "obs")
+    again = report(client, rows=99)
+    assert again.status_code == 200 and again.json()["id"] == body["id"]
+    listed = client.get(REPORTS, headers=ALICE).json()
+    assert [(w["id"], w["rows"]) for w in listed] == [(body["id"], 5)]
+
+
+def test_a_report_needs_the_snapshot_on_the_table(client, obs):
+    resp = report(client)  # the fake table has no snapshots yet
+    assert resp.status_code == 409
+    assert client.get(REPORTS, headers=ALICE).json() == []
+
+
+def test_reports_need_write(client, obs):
+    obs.snapshot = 9_000_000_000_000_000_001
+    add_member(client, "bob", "read")
+    assert report(client, headers=BOB).status_code == 403
+    assert report(client, headers=auth("carol")).status_code == 404
+    resp = client.post(
+        "/v1/projects/flood/datasets/nope/writes",
+        json={"mode": "append", "rows": 1, "snapshot_id": 1},
+        headers=ALICE,
+    )
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "error, status_code", [(TableForbidden("x"), 403), (TableMissing("x"), 409)]
+)
+def test_catalog_failures_on_a_report(client, obs, error, status_code):
+    obs.fail_with = error
+    assert report(client).status_code == status_code
+    obs.fail_with = None
+    assert client.get(REPORTS, headers=ALICE).json() == []
