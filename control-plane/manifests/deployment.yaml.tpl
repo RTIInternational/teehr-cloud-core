@@ -6,9 +6,11 @@ metadata:
     app: teehr-control-plane
     component: control-plane
 spec:
-  # One replica: migrations run in the init container, so a single pod keeps
-  # them from racing. Revisit (move to a Job) before scaling out.
-  replicas: 1
+  # Per deployment (var.controlPlane.replicas). Pods starting together migrate in
+  # turn (an advisory lock in migrations/env.py). Startup and access reconciles
+  # lock each project's row; delegated sessions' refreshes may race harmlessly
+  # (src/sessions.py); a write's drain check holds the project's row (src/drain.py).
+  replicas: ${var.controlPlane.replicas || 1}
   selector:
     matchLabels:
       app: teehr-control-plane
