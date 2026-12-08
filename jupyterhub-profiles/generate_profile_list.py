@@ -158,6 +158,7 @@ def _build_profile(spec: dict[str, Any]) -> dict[str, Any]:
     if spec["include_hefs_choices"]:
         choices.update(_hefs_choices(suffix=suffix))
     choices.update(standard)
+    choices["v1-xlarge"] = _v1_choice(suffix=suffix, project_id=spec["project_id"])
 
     return {
         "display_name": spec["display_name"],
@@ -177,40 +178,32 @@ def _build_profile(spec: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _build_v1_profile(spec: dict[str, Any]) -> dict[str, Any]:
-    """A TEEHR v1 profile (a spec with ``"kind": "v1"``): the v1 image, on the
-    project's XL nodes, with the API's address and no Kubernetes token (v1 notebooks
-    reach data through the API, and start nothing in the cluster)."""
+def _v1_choice(*, suffix: str, project_id: str) -> dict[str, Any]:
+    """TEEHR v1 on the project's XL nodes: the v1 image, the API's address, and no
+    Kubernetes token (v1 notebooks reach data through the API, and start nothing in
+    the cluster). A choice's ``environment`` replaces the profile's, so it carries
+    the project id too."""
     choice = _choice(
-        "XL (4 cores, 32 GB memory)",
+        "TEEHR v1 (preview) - XL (4 cores, 32 GB memory)",
         V1_IMAGE,
-        _nodegroup("xlarge", spec.get("nodegroup_suffix", "")),
+        _nodegroup("xlarge", suffix),
         "32G",
         4,
-        default=True,
     )
-    return {
-        "display_name": spec["display_name"],
-        "default": spec.get("default", False),
-        "description": spec["description"],
-        "profile_options": {
-            "image": {"display_name": "Size", "choices": {"xlarge": choice}},
-        },
-        "kubespawner_override": {
+    choice["kubespawner_override"].update(
+        {
             "automount_service_account_token": False,
-            "environment": {"TEEHR_API_URL": V1_API_URL},
-        },
-    }
+            "environment": {"TEEHR_PROJECT_ID": project_id, "TEEHR_API_URL": V1_API_URL},
+        }
+    )
+    return choice
 
 
 def generate(specs_path: Path, out_path: Path) -> None:
     specs = json.loads(specs_path.read_text())
     payload = {
         "version": 1,
-        "profiles": [
-            _build_v1_profile(spec) if spec.get("kind") == "v1" else _build_profile(spec)
-            for spec in specs
-        ],
+        "profiles": [_build_profile(spec) for spec in specs],
     }
     out_path.write_text(json.dumps(payload, indent=2) + "\n")
 
