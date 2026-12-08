@@ -48,7 +48,7 @@ superseded one is marked `Superseded by ADR-NNNN` rather than edited away.
 | [0023](0023-series-inventory.md) | A series inventory per timeseries dataset, derived from the table by its changes | Proposed (2026-12-02) |
 | [0024](0024-mcp-server.md) | An MCP server for agents, in the SDK, run locally first and hosted later | Proposed (2026-12-06) |
 | [0026](0026-layer-vector-tiles.md) | Vector tiles (PMTiles) for layers, built by a job, served through the API | Proposed (2026-12-07) |
-| [0027](0027-direct-catalog-access.md) | Direct catalog access: the control plane sees every commit; people read directly and write through the API | Proposed (2026-12-07) |
+| [0027](0027-people-through-the-api.md) | People reach data only through the API; producers report their writes | Proposed (2026-12-07) |
 | [0025](0025-dashboards-read-shared-evaluations.md) | Dashboards can read the shared evaluations of system projects | Proposed (2026-12-07) |
 
 ## Phase 0 exit checklist
