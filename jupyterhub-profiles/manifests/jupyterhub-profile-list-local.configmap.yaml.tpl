@@ -32,6 +32,24 @@ data:
           "kubespawner_override": {
             "node_selector": {
               "teehr-hub/nodegroup-name": "nb-r5-xlarge"
+            },
+            "environment": {
+              "TEEHR_PROJECT_ID": "TEEHR"
+            }
+          }
+        },
+        {
+          "display_name": "TEEHR v1 (preview, local)",
+          "default": false,
+          "description": "TEEHR v1: the SDK and CLI, and teehr-core. Sign in with `teehr auth login`.",
+          "kubespawner_override": {
+            "image": "${actions.build.teehr-jupyter-v1-image.outputs.deploymentImageId}",
+            "automount_service_account_token": false,
+            "node_selector": {
+              "teehr-hub/nodegroup-name": "nb-r5-xlarge"
+            },
+            "environment": {
+              "TEEHR_API_URL": "http://teehr-control-plane:8000"
             }
           }
         },

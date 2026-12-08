@@ -1,0 +1,18 @@
+# A lean notebook image for TEEHR v1: the SDK and CLI (teehr, the v1 branch) and
+# teehr-core for local work, on the same pangeo base as the driver image. No Spark,
+# Java, or Kubernetes access: notebooks reach data through the API (ADR-0027).
+FROM pangeo/base-notebook:2025.07.31
+
+ARG TEEHR_VERSION
+ARG TEEHR_CORE_VERSION
+
+ENV PATH=${NB_PYTHON_PREFIX}/bin:$PATH
+
+# Commit archives (no git in the image). teehr-core isn't on PyPI until cutover.
+RUN pip install --no-cache-dir \
+        "teehr @ https://github.com/RTIInternational/teehr/archive/${TEEHR_VERSION}.zip" \
+        "teehr-core[engine,iceberg] @ https://github.com/RTIInternational/teehr-core/archive/${TEEHR_CORE_VERSION}.zip" \
+        pandas \
+        matplotlib \
+    && python -c "import teehr, teehr_core, pandas, matplotlib" \
+    && teehr --help > /dev/null
