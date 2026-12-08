@@ -2,7 +2,9 @@
 
 Run as a deploy step (the Deployment's init container), never at app startup.
 On Postgres the ``control_plane`` schema is created first, because Alembic's own
-version table lives inside it.
+version table lives inside it. Pods starting together (more than one replica)
+migrate one at a time: each holds an advisory lock while it migrates, so the next
+finds the database at head and does nothing.
 """
 
 from logging.config import fileConfig
@@ -13,6 +15,9 @@ from sqlalchemy import text
 import src.models  # noqa: F401  (registers the tables on Base.metadata)
 from src.config import get_settings
 from src.db import SCHEMA, Base, make_engine
+
+#: The advisory lock migrations hold on Postgres (any number no one else uses).
+MIGRATION_LOCK = 7_461_827_301
 
 config = context.config
 if config.config_file_name is not None:
@@ -38,6 +43,8 @@ def run_migrations_online() -> None:
 
     with engine.connect() as conn:
         if is_postgres:
+            # Held for the session (released when the connection closes).
+            conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": MIGRATION_LOCK})
             conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{SCHEMA}"'))
             conn.commit()
         context.configure(
