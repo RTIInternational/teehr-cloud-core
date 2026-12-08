@@ -1,7 +1,7 @@
 # Platform refactor roadmap (phase index)
 
 - **Status:** Phases 0–5 built and on use1 (dark launch); 6 mostly done; 7 in progress; 8 and 9 not started. See [Status](#status).
-- **Date:** 2026-11-11; status updated 2026-12-07
+- **Date:** 2026-11-11; status updated 2026-12-08
 - **Issues:** [#133](https://github.com/RTIInternational/teehr-cloud-core/issues/133) (Phase 0), [#148](https://github.com/RTIInternational/teehr-cloud-core/issues/148) (the build; its checklist is kept current)
 
 > **Canonical source:** the full, team-facing plan — with goals, gates, risks, and open
@@ -33,15 +33,15 @@ existing warehouse data** — it is copied into the `public` project in the targ
 
 ## Status
 
-As of 2026-12-07; [#148](https://github.com/RTIInternational/teehr-cloud-core/issues/148) has the detail.
+As of 2026-12-08; [#148](https://github.com/RTIInternational/teehr-cloud-core/issues/148) has the detail.
 
 | Phase | Status |
 | --- | --- |
 | **0** | Done (ADRs ratified 2026-11-13). |
 | **1–3** | Done; on use1 since 2026-11-16, project creation limited to admins (#171). |
 | **4–5** | Built and in daily use on use1 (platform evaluations run on a schedule); no formal gate run. |
-| **6** | SDK, CLI, MCP (ADR-0024 phase 1), the projects web UI and project dashboards done. Left: Jupyter writes through the API; MCP hosting. |
-| **7** | Legacy data in `public`; v1 ingests (USGS, NWM streamflow, NWPS, NRDS), series inventory, derived tables, maintenance and layer tiles on schedules; the forecast, retrospective, NWMD and data dashboards on the v1 API. Left before cutover: gridded/forcing data in v1; retiring legacy flows, the legacy API and the `teehr` namespace; #167 and #206 before opening projects to users; ratifying ADRs 0015 and 0021–0026. |
+| **6** | SDK, CLI, MCP (ADR-0024 phase 1), the projects web UI and project dashboards done. Jupyter decided by ADR-0027: people reach data only through the API. Left: notebooks signed in by JupyterHub (a session token); a Polaris principal per project role, then people's realm roles and the principal sync removed; MCP hosting. |
+| **7** | Legacy data in `public`; v1 ingests (USGS, NWM streamflow, NWPS, NRDS), derived tables and maintenance on schedules; producers report their writes, and a drain job per project keeps series inventories and layer tiles current after every write (ADR-0027 steps 1–2); the control plane on 2 pods; the forecast, retrospective, NWMD and data dashboards on the v1 API. Left before cutover: gridded/forcing data in v1; retiring legacy flows, the legacy API and the `teehr` namespace; #167 and #206 before opening projects to users; ratifying ADRs 0015 and 0021–0027. |
 | **8** | Not started. |
 | **9** | `teehr-core` exists and adopters pin it by commit; publishing waits for cutover. |
 
