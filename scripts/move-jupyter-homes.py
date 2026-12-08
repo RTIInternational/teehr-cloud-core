@@ -55,8 +55,11 @@ def new_claim(old: dict, to: str) -> dict:
             "name": meta["name"],
             "namespace": to,
             "labels": meta.get("labels", {}),
-            "annotations": {k: v for k, v in meta.get("annotations", {}).items()
-                            if not k.startswith(DROPPED_ANNOTATIONS)},  # fmt: skip
+            "annotations": {
+                k: v
+                for k, v in meta.get("annotations", {}).items()
+                if not k.startswith(DROPPED_ANNOTATIONS)
+            },
         },
         "spec": {
             "accessModes": old["spec"]["accessModes"],
@@ -88,7 +91,9 @@ def move(context: str, old: dict, to: str, apply: bool) -> None:
     claim_ref = {"spec": {"claimRef": {"apiVersion": "v1", "kind": "PersistentVolumeClaim",
                                        "namespace": to, "name": name,
                                        "uid": None, "resourceVersion": None}}}  # fmt: skip
-    kubectl(context, "patch", "pv", volume, "--type", "merge", "-p", json.dumps(claim_ref))
+    kubectl(
+        context, "patch", "pv", volume, "--type", "merge", "-p", json.dumps(claim_ref)
+    )
     for _ in range(60):
         if get(context, "pvc", name, "-n", to)["status"].get("phase") == "Bound":
             break
