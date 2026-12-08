@@ -89,6 +89,14 @@ jobs already do.**
   page), with filters and column selection. Large computations are evaluation runs. If bulk reads
   ever crowd the dashboards, they get their own control-plane deployment, or an export job that
   writes Parquet behind a download URL. Either can be added behind the same API.
+- **Notebooks are signed in for the user.** When JupyterHub starts a server, it calls
+  `POST /v1/tokens/session` with the user's own access token (it already holds it in auth state)
+  and gets a personal token (ADR-0018): the device flow's offline session and `tpat_` secret,
+  without the browser step, since the caller is already signed in. It lasts a few days at most and
+  is named for JupyterHub. The hub sets `TEEHR_TOKEN` and `TEEHR_API_URL` in the server, which the
+  SDK and CLI already read, and revokes the token when the server stops. The token is listed with
+  the user's others. If the control plane can't be reached, the server still starts, and `teehr auth
+  login` works there as anywhere. This replaces the `POLARIS_*` variables the hub passes today.
 - **The legacy `teehr` namespace and its roles are unchanged until cutover,** and retire with the
   legacy API, the broker and direct Jupyter access (ADR-0018). Until then, `teehr-read-only` keeps
   notebook reads of `public` and `platform` working; it goes at cutover.
@@ -156,7 +164,7 @@ jobs already do.**
 
 ## Notes
 
-- **To verify before building 3:** how the control plane acts as a principal per project role:
+- **To verify before building 4:** how the control plane acts as a principal per project role:
   Polaris's own principals with client credentials (the control plane is `service_admin` and
   creates them), or a Keycloak service-account client per project. Polaris's own principals avoid
   per-project Keycloak clients.
@@ -167,11 +175,12 @@ jobs already do.**
 - **Order:**
   1. the members' writes report, the writer's return value and the flows' helper;
   2. inventory and tiles run from recorded writes, and the two pollers are unscheduled;
-  3. principals per project role, used by the control plane and its jobs;
-  4. people's realm roles and the principal sync removed;
-  5. at cutover, `teehr-read-only`, the broker and legacy Jupyter access go.
+  3. notebooks signed in with a session token;
+  4. principals per project role, used by the control plane and its jobs;
+  5. people's realm roles and the principal sync removed;
+  6. at cutover, `teehr-read-only`, the broker and legacy Jupyter access go.
 
-  1 and 2 stand alone and close the producer gap now.
+  1 and 2 stand alone and close the producer gap now; 3 stands alone too.
 - Amends ADR-0004 (Polaris sees the project, not the person; the API is the check), ADR-0018 (job
   tokens are the project's; the broker isn't replaced), ADR-0019 (producers report their writes)
   and ADR-0020 (membership no longer reaches Polaris for people).
