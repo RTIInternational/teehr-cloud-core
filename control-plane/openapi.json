@@ -6129,6 +6129,16 @@
       "UnitCreate": {
         "additionalProperties": false,
         "properties": {
+          "aliases": {
+            "description": "Other spellings accepted wherever a unit is given (e.g. CF's ft3 s-1, cfs); stored and returned as the symbol",
+            "items": {
+              "pattern": "^[^\\s\\x00-\\x1f\\x7f]([^\\x00-\\x1f\\x7f]{0,62}[^\\s\\x00-\\x1f\\x7f])?$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Aliases",
+            "type": "array"
+          },
           "description": {
             "anyOf": [
               {
@@ -6188,6 +6198,14 @@
       },
       "UnitOut": {
         "properties": {
+          "aliases": {
+            "description": "Other spellings accepted for it, e.g. CF's (ft3 s-1)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "description": {
             "anyOf": [
               {

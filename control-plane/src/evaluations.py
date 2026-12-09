@@ -104,7 +104,8 @@ def registries(session: Session, project: Project) -> dict[str, Any]:
     return {
         "units": [
             {"symbol": u.symbol, "dimension": u.dimension, "to_si": u.to_si,
-             "offset": u.offset, "description": u.description}
+             "offset": u.offset, "description": u.description,
+             "aliases": list(u.aliases or ())}
             for u in session.scalars(visible(Unit, project.id))
         ],
         "periods": [

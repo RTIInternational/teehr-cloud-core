@@ -375,7 +375,7 @@ def _public_unique(table: str, column: str) -> Index:
 
 class Unit(Base):
     """A UCUM unit and its affine conversion to SI: ``si = value * to_si + offset``
-    (ADR-0005)."""
+    (ADR-0005), with the other spellings it's known by."""
 
     __tablename__ = "units"
     __table_args__ = (
@@ -390,6 +390,9 @@ class Unit(Base):
     to_si: Mapped[float] = mapped_column(Double)
     offset: Mapped[float] = mapped_column(Double, default=0.0)
     description: Mapped[str | None] = mapped_column(Text)
+    # Other spellings accepted wherever a unit is given (CF/UDUNITS, e.g. "ft3 s-1",
+    # and common ones, "cfs"); stored and returned as the symbol.
+    aliases: Mapped[list[str] | None] = mapped_column(JSON)
 
 
 class Period(Base):
