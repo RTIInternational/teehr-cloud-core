@@ -72,6 +72,9 @@ class User(Base):
     subject: Mapped[str] = mapped_column(String(255), primary_key=True)
     username: Mapped[str | None] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(255))
+    # What they've chosen in the web app's settings (src/routes/me.py Preferences);
+    # null until they save any.
+    preferences: Mapped[dict | None] = mapped_column(JSON)
     seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -393,6 +396,8 @@ class Unit(Base):
     # Other spellings accepted wherever a unit is given (CF/UDUNITS, e.g. "ft3 s-1",
     # and common ones, "cfs"); stored and returned as the symbol.
     aliases: Mapped[list[str] | None] = mapped_column(JSON)
+    # How to show it to people (ft³/s, °C); null: the symbol.
+    label: Mapped[str | None] = mapped_column(String(32))
 
 
 class Period(Base):

@@ -712,6 +712,9 @@ class UnitCreate(DomainScope):
     to_si: float = Field(gt=0, description="si = value * to_si + offset")
     offset: float = 0.0
     description: str | None = Field(default=None, max_length=1000)
+    label: str | None = Field(
+        default=None, max_length=32, description="How to show it, e.g. ft³/s, °C"
+    )
     aliases: list[Annotated[str, Field(pattern=UNIT_ALIAS_PATTERN)]] = Field(
         default_factory=list,
         max_length=20,
@@ -730,6 +733,9 @@ class UnitOut(BaseModel):
     to_si: float
     offset: float
     description: str | None
+    label: str | None = Field(
+        default=None, description="How to show it (null: the symbol), e.g. ft³/s"
+    )
     aliases: list[str] = Field(
         default_factory=list,
         description="Other spellings accepted for it, e.g. CF's (ft3 s-1)",
