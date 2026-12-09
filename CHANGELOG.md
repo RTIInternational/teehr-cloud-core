@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased (API accepts colons in IDs)
+
+### Summary
+- The API accepts IDs containing colons, such as NRCS station triplets (`nrcs-09211150:WY:USGS`), instead of
+  returning a 500 (#352, RTIInternational/teehr-fved#257).
+
+### What Changed
+- `api/src/database.py`: `sanitize_string` allows `:` in addition to letters, digits, `_`, `-` and `.`.
+
+### Why
+- NRCS observations are stored under station triplets, so the FVED water supply view couldn't load them.
+- A colon is safe because queries reach Trino as plain text with no placeholder substitution, and Trino has no
+  `:name` or `::` syntax. The docstring records this assumption.
+
 ## Unreleased (HEFS-FEWS profile images)
 
 ### Summary
