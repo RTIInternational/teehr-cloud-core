@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased (configurable SMTP auth)
+
+### Summary
+- A project can turn off Keycloak's SMTP login with `smtp.auth: "false"`, to send through a relay that takes no
+  login (#354, RTIInternational/teehr-fved#263). Projects that leave it unset keep `"true"`.
+
+### What Changed
+- `keycloak-bootstrap/manifests/smtp-configmap.yaml.tpl`: adds `smtp-auth`, from `${var.smtp.auth || 'true'}`.
+- `keycloak-bootstrap/manifests/bootstrap-job.yaml`: passes it to keycloak-config-cli as `SMTP_AUTH`.
+- `keycloak-bootstrap/manifests/realm-configmap.yaml.tpl`: `smtpServer.auth` reads `$(env:SMTP_AUTH)` instead of
+  `"true"`.
+
+### Why
+- FVED's local environment sends through RTI's internal relay, `rtismtp.rti.org`, which takes no login, as nFlow
+  does. With `auth` fixed at `"true"`, Keycloak expects a username and password.
+
 ## Unreleased (API accepts colons in IDs)
 
 ### Summary
