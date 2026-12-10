@@ -11,3 +11,4 @@ data:
   smtp-reply-to-display-name: "${var.smtp.replyToDisplayName}"
   smtp-starttls: "${var.smtp.starttls}"
   smtp-ssl: "${var.smtp.ssl}"
+  smtp-auth: "${var.smtp.auth || 'true'}"

@@ -26,7 +26,7 @@ data:
         "fromDisplayName": "$(env:SMTP_FROM_DISPLAY_NAME)",
         "replyTo": "$(env:SMTP_REPLY_TO)",
         "replyToDisplayName": "$(env:SMTP_REPLY_TO_DISPLAY_NAME)",
-        "auth": "true",
+        "auth": "$(env:SMTP_AUTH)",
         "user": "$(env:SMTP_USERNAME)",
         "password": "$(env:SMTP_PASSWORD)",
         "starttls": "$(env:SMTP_STARTTLS)",
