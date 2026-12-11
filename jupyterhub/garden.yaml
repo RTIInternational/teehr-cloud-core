@@ -2,9 +2,27 @@
 kind: Deploy
 type: kubernetes
 name: jupyter-serviceaccount
+dependencies:
+  - deploy.jupyter-namespace
 spec:
   manifestTemplates:
     - manifests/jupyter-serviceaccount.yaml.tpl
+---
+# JupyterHub's own namespace, where a deployment sets var.jupyterNamespace: the
+# namespace, the shared /data volume in it, Spark's role there, the executors'
+# network policy and aliases for the platform services notebooks use. Its
+# secrets come from deploy.jupyter-secrets (secrets/).
+kind: Deploy
+type: kubernetes
+name: jupyter-namespace
+disabled: ${(var.jupyterNamespace || "") == ""}
+spec:
+  manifestTemplates:
+    - manifests/namespace/namespace.yaml.tpl
+    - manifests/namespace/data-volume.yaml.tpl
+    - manifests/namespace/spark-rbac.yaml.tpl
+    - manifests/namespace/executor-network-policy.yaml.tpl
+    - manifests/namespace/service-aliases.yaml.tpl
 ---
 
 # Local environment deployment
@@ -16,12 +34,16 @@ environments:
 dependencies:
   - deploy.secrets
   - deploy.jupyter-serviceaccount
+  - deploy.jupyter-namespace
+  - deploy.jupyter-secrets
   - deploy.jupyterhub-profile-list-local
   - deploy.keycloak-bootstrap
   - build.teehr-jupyter-driver-image-edge
   - build.teehr-spark-executor-image
 
 spec:
+  # Its own namespace where one is set (jupyter-namespace below), else the platform's.
+  namespace: ${var.jupyterNamespace || environment.namespace}
   chart:
     name: jupyterhub
     repo: https://hub.jupyter.org/helm-chart
@@ -36,6 +58,19 @@ spec:
       #     teehr-hub/nodegroup-name: core-a
 
     hub:
+      # Signs users in through Keycloak's in-cluster address, in the platform's
+      # namespace (the chart's policy would otherwise stop it at private addresses).
+      networkPolicy:
+        egress:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ${environment.namespace}
+            podSelector:
+              matchLabels:
+                app: keycloak
+          ports:
+          - {port: 8080, protocol: TCP}
       # nodeSelector:
       #   teehr-hub/nodegroup-name: core-a
       # baseUrl: /jupyter
@@ -177,9 +212,60 @@ spec:
         name: ${actions.build.teehr-jupyter-driver-image-edge.outputs.deploymentImageName}
         tag: ${actions.build.teehr-jupyter-driver-image-edge.version}
         pullPolicy: Always
+      # Its own namespace (var.jupyterNamespace): user servers reach the internet
+      # and AWS, the platform services notebooks use, and nothing else in the
+      # cluster: not app-pg, Prefect, Polaris's management API, or the node's
+      # metadata server (the node's credentials). Spark executors may call back.
       networkPolicy:
-      # ToDo: Investigate this.  Implications, etc.
-        enabled: false
+        enabled: ${(var.jupyterNamespace || "") != ""}
+        egressAllowRules:
+          cloudMetadataServer: false
+          dnsPortsCloudMetadataServer: true
+          dnsPortsKubeSystemNamespace: true
+          dnsPortsPrivateIPs: true
+          nonPrivateIPs: true
+          privateIPs: false
+        egress:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ${environment.namespace}
+            podSelector:
+              matchExpressions:
+              - {key: app, operator: In, values: [polaris, keycloak, teehr-api, teehr-control-plane, xpublish-api, local-s3]}
+          # Their service ports only: not Polaris's management port (8182).
+          ports:
+          - {port: 8181, protocol: TCP}
+          - {port: 8080, protocol: TCP}
+          - {port: 8000, protocol: TCP}
+          - {port: 9000, protocol: TCP}
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ${environment.namespace}
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: trino
+          ports:
+          - {port: 8080, protocol: TCP}
+        # Spark executors in this namespace, and the Kubernetes API, which
+        # Spark starts them through (the jupyter service account's role).
+        - to:
+          - podSelector:
+              matchLabels:
+                spark-role: executor
+        - to:
+          - ipBlock: {cidr: 10.0.0.0/8}
+          - ipBlock: {cidr: 172.16.0.0/12}
+          - ipBlock: {cidr: 192.168.0.0/16}
+          ports:
+          - {port: 443, protocol: TCP}
+          - {port: 6443, protocol: TCP}
+        ingress:
+        - from:
+          - podSelector:
+              matchLabels:
+                spark-role: executor
       storage:
         extraVolumes:
         - name: teehr-hub-data-nfs
@@ -190,7 +276,8 @@ spec:
           mountPath: /data
       extraEnv:
         TEEHR_SPARK_IMAGE: ${actions.build.teehr-spark-executor-image.outputs.deploymentImageId}
-        TEEHR_NAMESPACE: ${environment.namespace}
+        # Where notebooks start Spark executors: their own namespace.
+        TEEHR_NAMESPACE: ${var.jupyterNamespace || environment.namespace}
         AWS_REGION: ${var.aws.region}
         AWS_ACCESS_KEY_ID:
           valueFrom:
@@ -267,6 +354,8 @@ environments:
 dependencies:
   - deploy.secrets
   - deploy.jupyter-serviceaccount
+  - deploy.jupyter-namespace
+  - deploy.jupyter-secrets
   - deploy.jupyterhub-profile-list-remote
   - deploy.keycloak-bootstrap
   - build.teehr-jupyter-driver-image-edge
@@ -275,6 +364,8 @@ dependencies:
   - build.teehr-jupyter-driver-image-previous
 
 spec:
+  # Its own namespace where one is set (jupyter-namespace below), else the platform's.
+  namespace: ${var.jupyterNamespace || environment.namespace}
   chart:
     name: jupyterhub
     repo: https://hub.jupyter.org/helm-chart
@@ -289,6 +380,19 @@ spec:
           teehr-hub/nodegroup-name: core-a
 
     hub:
+      # Signs users in through Keycloak's in-cluster address, in the platform's
+      # namespace (the chart's policy would otherwise stop it at private addresses).
+      networkPolicy:
+        egress:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ${environment.namespace}
+            podSelector:
+              matchLabels:
+                app: keycloak
+          ports:
+          - {port: 8080, protocol: TCP}
       nodeSelector:
         teehr-hub/nodegroup-name: core-a
       # Shows the message from the platform status.json (served outside the
@@ -427,8 +531,60 @@ spec:
         name: ${actions.build.teehr-jupyter-driver-image-edge.outputs.deploymentImageName}
         tag: ${actions.build.teehr-jupyter-driver-image-edge.version}
         pullPolicy: ${environment.name == 'local' ? 'Always':'IfNotPresent'}
+      # Its own namespace (var.jupyterNamespace): user servers reach the internet
+      # and AWS, the platform services notebooks use, and nothing else in the
+      # cluster: not app-pg, Prefect, Polaris's management API, or the node's
+      # metadata server (the node's credentials). Spark executors may call back.
       networkPolicy:
-        enabled: false
+        enabled: ${(var.jupyterNamespace || "") != ""}
+        egressAllowRules:
+          cloudMetadataServer: false
+          dnsPortsCloudMetadataServer: true
+          dnsPortsKubeSystemNamespace: true
+          dnsPortsPrivateIPs: true
+          nonPrivateIPs: true
+          privateIPs: false
+        egress:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ${environment.namespace}
+            podSelector:
+              matchExpressions:
+              - {key: app, operator: In, values: [polaris, keycloak, teehr-api, teehr-control-plane, xpublish-api, local-s3]}
+          # Their service ports only: not Polaris's management port (8182).
+          ports:
+          - {port: 8181, protocol: TCP}
+          - {port: 8080, protocol: TCP}
+          - {port: 8000, protocol: TCP}
+          - {port: 9000, protocol: TCP}
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ${environment.namespace}
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: trino
+          ports:
+          - {port: 8080, protocol: TCP}
+        # Spark executors in this namespace, and the Kubernetes API, which
+        # Spark starts them through (the jupyter service account's role).
+        - to:
+          - podSelector:
+              matchLabels:
+                spark-role: executor
+        - to:
+          - ipBlock: {cidr: 10.0.0.0/8}
+          - ipBlock: {cidr: 172.16.0.0/12}
+          - ipBlock: {cidr: 192.168.0.0/16}
+          ports:
+          - {port: 443, protocol: TCP}
+          - {port: 6443, protocol: TCP}
+        ingress:
+        - from:
+          - podSelector:
+              matchLabels:
+                spark-role: executor
       uid: 1000
       fsGid: 1000
       storage:
@@ -441,7 +597,8 @@ spec:
           mountPath: /data
       extraEnv:
         TEEHR_SPARK_IMAGE: ${actions.build.teehr-spark-executor-image.outputs.deploymentImageId}
-        TEEHR_NAMESPACE: ${environment.namespace}
+        # Where notebooks start Spark executors: their own namespace.
+        TEEHR_NAMESPACE: ${var.jupyterNamespace || environment.namespace}
         AWS_REGION: ${var.aws.region}
         REMOTE_CATALOG_TYPE: ${var.polaris.catalogType}
         REMOTE_CATALOG_REST_URI: ${var.polaris.catalogUri}
