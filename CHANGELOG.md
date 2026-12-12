@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased (configurable SMTP auth)
+
+### Summary
+- A project can turn off Keycloak's SMTP login with `smtp.auth: "false"`, to send through a relay that takes no
+  login (#354, RTIInternational/teehr-fved#263). Projects that leave it unset keep `"true"`.
+
+### What Changed
+- `keycloak-bootstrap/manifests/smtp-configmap.yaml.tpl`: adds `smtp-auth`, from `${var.smtp.auth || 'true'}`.
+- `keycloak-bootstrap/manifests/bootstrap-job.yaml`: passes it to keycloak-config-cli as `SMTP_AUTH`.
+- `keycloak-bootstrap/manifests/realm-configmap.yaml.tpl`: `smtpServer.auth` reads `$(env:SMTP_AUTH)` instead of
+  `"true"`.
+
+### Why
+- FVED's local environment sends through RTI's internal relay, `rtismtp.rti.org`, which takes no login, as nFlow
+  does. With `auth` fixed at `"true"`, Keycloak expects a username and password.
+
+## Unreleased (API accepts colons in IDs)
+
+### Summary
+- The API accepts IDs containing colons, such as NRCS station triplets (`nrcs-09211150:WY:USGS`), instead of
+  returning a 500 (#352, RTIInternational/teehr-fved#257).
+
+### What Changed
+- `api/src/database.py`: `sanitize_string` allows `:` in addition to letters, digits, `_`, `-` and `.`.
+
+### Why
+- NRCS observations are stored under station triplets, so the FVED water supply view couldn't load them.
+- A colon is safe because queries reach Trino as plain text with no placeholder substitution, and Trino has no
+  `:name` or `::` syntax. The docstring records this assumption.
+
 ## Unreleased (HEFS-FEWS profile images)
 
 ### Summary

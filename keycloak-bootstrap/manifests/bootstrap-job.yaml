@@ -113,6 +113,11 @@ spec:
                 secretKeyRef:
                   name: keycloak-secrets
                   key: smtp-password
+            - name: SMTP_AUTH
+              valueFrom:
+                configMapKeyRef:
+                  name: keycloak-smtp-config
+                  key: smtp-auth
             - name: SMTP_STARTTLS
               valueFrom:
                 configMapKeyRef:

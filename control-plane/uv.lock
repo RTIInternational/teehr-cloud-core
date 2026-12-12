@@ -1882,7 +1882,7 @@ requires-dist = [
     { name = "shapely", specifier = ">=2.0" },
     { name = "sqlalchemy", specifier = ">=2.0.25" },
     { name = "sqlglot", specifier = ">=26" },
-    { name = "teehr-core", extras = ["engine", "iceberg"], url = "https://github.com/RTIInternational/teehr-core/archive/def78b13534386b7f9085da28332411992214609.zip" },
+    { name = "teehr-core", extras = ["engine", "iceberg"], url = "https://github.com/RTIInternational/teehr-core/archive/3e6608bc7016c58c6fca8483a074b381d114e4a2.zip" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.27.0" },
 ]
 provides-extras = ["dev"]
@@ -1890,7 +1890,7 @@ provides-extras = ["dev"]
 [[package]]
 name = "teehr-core"
 version = "0.0.1"
-source = { url = "https://github.com/RTIInternational/teehr-core/archive/def78b13534386b7f9085da28332411992214609.zip" }
+source = { url = "https://github.com/RTIInternational/teehr-core/archive/3e6608bc7016c58c6fca8483a074b381d114e4a2.zip" }
 dependencies = [
     { name = "numpy" },
     { name = "pyarrow" },
@@ -1898,7 +1898,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "sqlglot" },
 ]
-sdist = { hash = "sha256:509c9d550ab2b075c54dd425f86c969758fb59cdac092bf0024ee6baf6c9a8a0" }
+sdist = { hash = "sha256:bddd1141fe2e180f126d3ff452f3698993b262861fc618f275bf9897b3447cac" }
 
 [package.optional-dependencies]
 engine = [

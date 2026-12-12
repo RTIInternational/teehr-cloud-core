@@ -21,7 +21,7 @@ from teehr_core.durations import parse_duration
 
 from src.dashboard_spec import Values
 from src.dataset_types import CROSSWALK, TIMESERIES
-from src.domains import lookup
+from src.domains import lookup, unit_symbol
 from src.expressions import compile_filter
 from src.models import Dataset, Project, Unit
 from src.refs import Resolved, resolve
@@ -273,7 +273,10 @@ def hydrograph(
     )
     primary = found[0] if v.primary else None
     reader = _Reader(tables, token)
-    unit = unit or (found[0].dataset.properties or {}).get("unit")
+    if unit:
+        unit = unit_symbol(session, unit, project.id) or unit  # an alias: its symbol
+    else:
+        unit = (found[0].dataset.properties or {}).get("unit")
     keys = [
         _matching(session, reader, v, ref, f, primary, key, relation)
         for ref, f in zip(refs, found, strict=True)
