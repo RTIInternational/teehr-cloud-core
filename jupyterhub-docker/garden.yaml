@@ -46,3 +46,21 @@ environments:
   - remote
 dependencies:
   - build.teehr-jupyter-driver-image-stable
+---
+# TEEHR v1 notebooks (Dockerfile.jupyter-v1), where a deployment sets the teehr v1
+# commit (var.v1TeehrVersion); teehr-core is the deployment's (var.teehrCoreVersion).
+kind: Build
+type: container
+name: teehr-jupyter-v1-image
+description: Build the TEEHR v1 Jupyter image
+disabled: ${(var.v1TeehrVersion || "") == ""}
+spec:
+  dockerfile: Dockerfile.jupyter-v1
+  localId: jupyter-v1
+  publishId: jupyter-v1:${var.v1TeehrVersion || "none"}
+  buildArgs:
+    TEEHR_VERSION: ${var.v1TeehrVersion || ""}
+    TEEHR_CORE_VERSION: ${var.teehrCoreVersion || ""}
+environments:
+  - local
+  - remote

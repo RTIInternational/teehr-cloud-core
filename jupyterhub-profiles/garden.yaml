@@ -6,6 +6,7 @@ environments:
   - local
 dependencies:
   - build.teehr-jupyter-driver-image-edge
+  - build.teehr-jupyter-v1-image
 spec:
   manifestTemplates:
     - manifests/jupyterhub-profile-list-local.configmap.yaml.tpl
