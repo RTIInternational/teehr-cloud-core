@@ -17,6 +17,8 @@ spec:
     spec:
       # It calls the API only, as each request's caller: no Kubernetes access.
       automountServiceAccountToken: false
+      # The Service is named teehr-mcp: its injected TEEHR_MCP_PORT=tcp://... would be read as --port.
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
