@@ -249,6 +249,9 @@ data:
           "standardFlowEnabled": true,
           "directAccessGrantsEnabled": false,
           "consentRequired": true,
+          # Keycloak defaults fullScopeAllowed to false for consent clients: tokens would carry no
+          # roles. The assistant acts as the user, with all their roles.
+          "fullScopeAllowed": true,
           "redirectUris": [
             "https://claude.ai/api/mcp/auth_callback",
             "https://claude.com/api/mcp/auth_callback",
@@ -270,20 +273,6 @@ data:
                 "included.custom.audience": "teehr-control-plane-jobs",
                 "id.token.claim": "false",
                 "access.token.claim": "true"
-              }
-            },
-            {
-              "name": "realm-roles",
-              "protocol": "openid-connect",
-              "protocolMapper": "oidc-usermodel-realm-role-mapper",
-              "consentRequired": false,
-              "config": {
-                "multivalued": "true",
-                "id.token.claim": "false",
-                "access.token.claim": "true",
-                "userinfo.token.claim": "false",
-                "claim.name": "realm_access.roles",
-                "jsonType.label": "String"
               }
             }
           ]
