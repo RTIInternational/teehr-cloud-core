@@ -1,9 +1,9 @@
 # The hosted MCP server (ADR-0024 phase 2): AI assistants reach TEEHR Cloud's API as their
 # user, at https://mcp.<host>/mcp, signing in through Keycloak's teehr-mcp client.
 #
-# On where a deployment sets var.mcp.enabled and the teehr commit to run
-# (var.v1TeehrVersion: the SDK, as the v1 notebook image). var.mcp.requiredRole limits it
-# to a realm role's holders (e.g. mcp-user, while a few testers try it).
+# A deployment turns it on with var.mcp.enabled; it runs the teehr commit in
+# var.v1TeehrVersion (as the v1 notebook image does). var.mcp.requiredRole limits it to a
+# realm role's holders (e.g. mcp-user, while a few testers try it).
 kind: Build
 type: container
 name: teehr-mcp
