@@ -249,8 +249,6 @@ data:
           "standardFlowEnabled": true,
           "directAccessGrantsEnabled": false,
           "consentRequired": true,
-          # Keycloak defaults fullScopeAllowed to false for consent clients: tokens would carry no
-          # roles. The assistant acts as the user, with all their roles.
           "fullScopeAllowed": true,
           "redirectUris": [
             "https://claude.ai/api/mcp/auth_callback",
