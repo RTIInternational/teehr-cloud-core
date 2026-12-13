@@ -271,6 +271,20 @@ data:
                 "id.token.claim": "false",
                 "access.token.claim": "true"
               }
+            },
+            {
+              "name": "realm-roles",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-usermodel-realm-role-mapper",
+              "consentRequired": false,
+              "config": {
+                "multivalued": "true",
+                "id.token.claim": "false",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "false",
+                "claim.name": "realm_access.roles",
+                "jsonType.label": "String"
+              }
             }
           ]
         },
