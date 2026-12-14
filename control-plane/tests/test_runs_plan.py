@@ -120,6 +120,38 @@ def test_the_engine_gets_the_series_tables(client, datasets, db_url):
             assert catalog["usgs_obs"].series_table == "flood.usgs_obs_series"
 
 
+def test_pairing_on_keys_stays_within_a_layer(client, public):
+    from tests.test_layers import layer
+
+    layer(client, "gauges")
+    timeseries(client, "obs", location_layer="public.usgs_gages")
+    timeseries(client, "sim", role="simulated", location_layer="gauges")
+    timeseries(client, "sim2", role="simulated", location_layer="public.usgs_gages")
+    on_keys = {"pair": {"on_attribute": "location_key"}}
+    [error] = problems(client.post(URL, json={**spec("obs", ("sim",)), **on_keys},
+                                   headers=ALICE))  # fmt: skip
+    assert error["type"] == "plan" and "different location layers" in error["msg"]
+    resp = client.post(URL, json={**spec("obs", ("sim2",)), **on_keys}, headers=ALICE)
+    assert resp.status_code == 200, resp.text
+
+
+def test_layers_are_named_alike_across_projects():
+    """A layer named from its own project (``usgs_gages`` in public) and from another
+    (``public.usgs_gages``) is the same layer to the engine."""
+    import pyarrow as pa
+
+    from src.evaluations import _qualified_layers
+
+    series = pa.table({"series_key": ["a", "b", "c"],
+                       "location_layer": ["usgs_gages", "public.usgs_gages", None]})  # fmt: skip
+    assert _qualified_layers(series, "public")["location_layer"].to_pylist() == [
+        "public.usgs_gages", "public.usgs_gages", None
+    ]  # fmt: skip
+    assert _qualified_layers(series, "flood")["location_layer"].to_pylist() == [
+        "flood.usgs_gages", "public.usgs_gages", None
+    ]  # fmt: skip
+
+
 def test_every_unknown_dataset_is_reported(client, datasets):
     errors = problems(
         client.post(

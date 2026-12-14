@@ -17,9 +17,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.compute as pc
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
-from teehr_core.engine import Catalog, PlanError, build_plan
+from teehr_core.engine import Catalog, PlanError, build_plan, relation_direction
 from teehr_core.engine import Dataset as EngineDataset
 from teehr_core.engine.duckdb_backend import DuckDBBackend
 from teehr_core.engine.plan import labels_name
@@ -94,8 +95,25 @@ def _empty(columns: list[dict] | None) -> pa.Table:
     return arrow_schema(columns or []).empty_table()
 
 
-def _qualified(owner: Project, name: str) -> tuple[str, str]:
-    return owner.name, name
+def _qualified(owner: str, ref: str) -> str:
+    """A dataset reference as ``project.name``, ``owner`` being the project it is
+    relative to: how the engine compares series tables and layers across projects."""
+    project, name = refs.split(ref)
+    return f"{project or owner}.{name}"
+
+
+def _qualified_layers(series: pa.Table, owner: str) -> pa.Table:
+    """``series`` with its own location layers (if any) as :func:`_qualified`."""
+    if "location_layer" not in series.column_names:
+        return series
+    i = series.schema.get_field_index("location_layer")
+    layers = series["location_layer"]
+    named = pc.if_else(
+        pc.starts_with(layers, f"{refs.PUBLIC}."),
+        layers,
+        pc.binary_join_element_wise(owner, layers, "."),
+    )
+    return series.set_column(i, series.schema.field(i), named)
 
 
 def registries(session: Session, project: Project) -> dict[str, Any]:
@@ -161,7 +179,7 @@ def manifest(
         datasets[name] = entry
     reversed_ = False
     if spec.pair.relation:
-        reversed_ = _check_relation(session, project, spec, records)
+        reversed_ = _check_relation(spec, records)
     location_fields, location_layers = [], {}
     for f in spec.fields:
         if isinstance(f, WithinField | AttributeField):
@@ -213,12 +231,16 @@ def catalog_from(
             series = series_rows.get(name)
             if series is None and d["series"] is not None:
                 series = _empty(d["series"]["columns"])
+            if series is not None:
+                series = _qualified_layers(series, d["project"])
+            layer = d["properties"].get("location_layer")
             datasets.append(
                 EngineDataset(
                     name=name, role=props["role"], table=table, series=series,
                     variable=props.get("variable"), unit=props.get("unit"),
                     statistic=props.get("statistic"), period=props.get("period"),
-                    series_table=_named(d["series"]),
+                    series_table=_qualified(d["project"], d["properties"]["series_table"]),
+                    location_layer=layer and _qualified(d["project"], layer),
                 )
             )  # fmt: skip
         elif d["kind"] in DERIVED:  # read as auxiliary, in the observed unit
@@ -265,31 +287,20 @@ def catalog_from(
         raise _problem(str(exc), "contract") from None
 
 
-def _named(series: dict[str, Any] | None) -> str | None:
-    """A manifest's series table as ``project.name``: what the engine compares with a
-    crosswalk's (:func:`_linked`)."""
-    return f"{series['project']}.{series['name']}" if series else None
-
-
 def _linked(crosswalk: dict[str, Any], prop: str) -> str | None:
-    """A crosswalk's series table (``prop``) as ``project.name``."""
+    """A crosswalk's series table (``prop``) as :func:`_qualified`."""
     ref = (crosswalk["properties"] or {}).get(prop)
-    if not ref:
-        return None
-    owner, name = refs.split(ref)
-    return f"{owner or crosswalk['project']}.{name}"
+    return _qualified(crosswalk["project"], ref) if ref else None
 
 
-def _series_of(session: Session, found: refs.Resolved) -> tuple[str, str] | None:
+def _series_of(found: refs.Resolved) -> str | None:
     props = found.dataset.properties or {}
     if found.dataset.kind != TIMESERIES or not props.get("series_table"):
         return None
-    return _qualified(found.project, props["series_table"])
+    return _qualified(found.project.name, props["series_table"])
 
 
-def _check_relation(
-    session: Session, project: Project, spec: EvaluationSpec, records: dict
-) -> bool:
+def _check_relation(spec: EvaluationSpec, records: dict) -> bool:
     """The crosswalk must link the primary's series to each secondary's; returns
     whether it does so right to left (its left side holds the secondary keys)."""
     xw = records[spec.pair.relation]
@@ -299,27 +310,20 @@ def _check_relation(
             "relation", "pair", "relation",
         )  # fmt: skip
     props = xw.dataset.properties or {}
-
-    def table(ref: str) -> tuple[str, str]:  # as the crosswalk's project names it
-        owner, name = refs.split(ref)
-        return owner or xw.project.name, name
-
-    left, right = table(props["left_series_table"]), table(props["right_series_table"])
-    primary = _series_of(session, records[spec.inputs.primary.dataset])
+    left, right = (
+        _qualified(xw.project.name, props[f"{side}_series_table"])
+        for side in ("left", "right")
+    )
+    primary = _series_of(records[spec.inputs.primary.dataset])
     secondaries = [
-        _series_of(session, records[p.dataset])
+        _series_of(records[p.dataset])
         for p in spec.inputs.secondary
         if not isinstance(p, GeneratedInput)
     ]
-    if primary == left and all(s == right for s in secondaries):
-        return False
-    if primary == right and all(s == left for s in secondaries) and left != right:
-        return True
-    raise _problem(
-        f"relation '{spec.pair.relation}' links {left[0]}.{left[1]} to "
-        f"{right[0]}.{right[1]}, not the primary input's series to every secondary's",
-        "relation", "pair", "relation",
-    )  # fmt: skip
+    try:
+        return relation_direction(spec.pair.relation, left, right, primary, secondaries)
+    except PlanError as exc:
+        raise _problem(str(exc), "relation", "pair", "relation") from None
 
 
 def _locations(
