@@ -218,6 +218,7 @@ def catalog_from(
                     name=name, role=props["role"], table=table, series=series,
                     variable=props.get("variable"), unit=props.get("unit"),
                     statistic=props.get("statistic"), period=props.get("period"),
+                    series_table=_named(d["series"]),
                 )
             )  # fmt: skip
         elif d["kind"] in DERIVED:  # read as auxiliary, in the observed unit
@@ -228,12 +229,21 @@ def catalog_from(
                 )
             )  # fmt: skip
         elif d["kind"] == CROSSWALK:
+            left, right = (
+                _linked(d, f"{side}_series_table") for side in ("left", "right")
+            )
             if manifest_["relation_reversed"]:
                 swap = {"left_key": "right_key", "right_key": "left_key"}
                 table = table.rename_columns(
                     [swap.get(c, c) for c in table.column_names]
                 )
-            datasets.append(EngineDataset(name, "auxiliary", table, kind="crosswalk"))
+                left, right = right, left
+            datasets.append(
+                EngineDataset(
+                    name, "auxiliary", table, kind="crosswalk",
+                    left_series_table=left, right_series_table=right,
+                )
+            )  # fmt: skip
         else:  # layers (within fields), series and plain tables
             datasets.append(EngineDataset(name, "auxiliary", table, kind=d["kind"]))
     empty_labels = pa.table(
@@ -253,6 +263,21 @@ def catalog_from(
         )
     except Exception as exc:  # a dataset that doesn't meet the contract
         raise _problem(str(exc), "contract") from None
+
+
+def _named(series: dict[str, Any] | None) -> str | None:
+    """A manifest's series table as ``project.name``: what the engine compares with a
+    crosswalk's (:func:`_linked`)."""
+    return f"{series['project']}.{series['name']}" if series else None
+
+
+def _linked(crosswalk: dict[str, Any], prop: str) -> str | None:
+    """A crosswalk's series table (``prop``) as ``project.name``."""
+    ref = (crosswalk["properties"] or {}).get(prop)
+    if not ref:
+        return None
+    owner, name = refs.split(ref)
+    return f"{owner or crosswalk['project']}.{name}"
 
 
 def _series_of(session: Session, found: refs.Resolved) -> tuple[str, str] | None:

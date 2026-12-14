@@ -96,6 +96,30 @@ def test_the_relation_must_link_the_inputs(client, datasets):
     assert "is a timeseries, not a crosswalk" in error["msg"]
 
 
+def test_the_engine_gets_the_series_tables(client, datasets, db_url):
+    """So teehr-core can check the crosswalk too, turned round when it runs right to left."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from src.db import make_engine
+    from src.evaluations import catalog_from, manifest, parse
+    from src.models import Project
+
+    crosswalk(client, "nwm_usgs", "nwm_sr", "usgs_obs")
+    with Session(make_engine(db_url)) as session:
+        flood = session.scalar(select(Project).where(Project.name == "flood"))
+        for relation in ("usgs_nwm", "nwm_usgs"):
+            catalog = catalog_from(
+                manifest(session, flood, parse(spec(relation=relation)))
+            )
+            xw = catalog[relation]
+            assert (xw.left_series_table, xw.right_series_table) == (
+                "flood.usgs_obs_series",
+                "flood.nwm_sr_series",
+            )
+            assert catalog["usgs_obs"].series_table == "flood.usgs_obs_series"
+
+
 def test_every_unknown_dataset_is_reported(client, datasets):
     errors = problems(
         client.post(
