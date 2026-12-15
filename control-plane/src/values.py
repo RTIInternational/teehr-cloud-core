@@ -173,8 +173,9 @@ def _matching(
         )
         return sorted({str(k) for k in rows.column(theirs).to_pylist()})
     if v.on_attribute is None:
-        scope = _scope(anchor)
-        return [key] if scope is not None and scope == _scope(found) else []
+        scope = _own_scope(session, reader, anchor, key)
+        same = scope is not None and scope == _own_scope(session, reader, found, key)
+        return [key] if same else []
     attribute = str(v.on_attribute)
     mine = _series_table(session, anchor)
     theirs = _series_table(session, found)
@@ -207,6 +208,19 @@ def _matching(
             if scope is not None and _scope(found, _layer(theirs, rows, i)) == scope
         ]  # fmt: skip
     return sorted({str(k) for k in keys})
+
+
+def _own_scope(
+    session: Session, reader: _Reader, found: Resolved, key: str
+) -> str | None:
+    """Where series ``key`` of ``found`` is unique: its own layer, else its dataset's."""
+    table = _series_table(session, found)
+    if table is None:
+        return _scope(found)
+    rows = reader.rows(
+        table, _layered(table, ("series_key",), True), f"series_key = {_str(key)}", limit=1
+    )
+    return _scope(found, _layer(table, rows, 0) if rows.num_rows else None)
 
 
 def _layered(table: Resolved, columns: tuple[str, ...], keyed: bool) -> tuple[str, ...]:

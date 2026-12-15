@@ -513,6 +513,7 @@ def test_values_match_only_series_keyed_alike(client, lake, jobs, tables):  # no
     timeseries(client, "nwm30_sr", role="forecast")  # the same reach IDs as nwm_sr
     for name in ("nwm30_sr", "nwm_mr"):
         lake.put(name, lake.data[("flood", "nwm_sr")])
+    lake.put("nwm30_sr_series", lake.data[("flood", "nwm_sr_series")])
 
     def drawn(values, key="usgs-a"):
         resp = _values(client, {"series": "$gage", **values}, key=key)
@@ -529,6 +530,49 @@ def test_values_match_only_series_keyed_alike(client, lake, jobs, tables):  # no
     # nwm_mr shares nwm_sr's series table; nwm30_sr has its own.
     assert drawn({"primary": "nwm_sr", "secondary": ["nwm_mr", "nwm30_sr"]},
                  key="nwm-1") == {("nwm_sr", "nwm-1"), ("nwm_mr", "nwm-1")}  # fmt: skip
+
+
+def test_values_by_key_match_within_each_series_own_layer(monkeypatch):
+    """With no crosswalk or attribute, a key matches within its series' own layer, as
+    evaluations pair it, not only within the datasets' default layers."""
+    from types import SimpleNamespace
+
+    import pyarrow as pa
+
+    from src import values
+    from src.dashboard_spec import Values
+    from src.refs import Resolved
+
+    project = SimpleNamespace(name="flood", id=1)
+
+    def dataset(name, columns=(), **props):
+        cols = [{"name": c} for c in columns]
+        return Resolved(project, SimpleNamespace(name=name, properties=props, columns=cols))
+
+    layered = ("series_key", "location_layer")
+    tables = {
+        "mixed_series": dataset("mixed_series", layered),
+        "fc_series": dataset("fc_series", ("series_key",)),
+    }
+    own = {"mixed_series": {"a": "stations", "b": "gages"}}
+
+    class Reader:
+        def rows(self, table, columns, where, limit=None):
+            key = where.split("'")[1]
+            layer = own.get(table.dataset.name, {}).get(key)
+            found = {"series_key": [key], "location_layer": [layer]}
+            return pa.table({c: found[c] for c in columns})
+
+    monkeypatch.setattr(values, "resolve", lambda session, project, name: tables[name])
+    mixed = dataset("mixed", series_table="mixed_series", location_layer="gages")
+    fc = dataset("fc", series_table="fc_series", location_layer="stations")
+
+    def matched(key):
+        v = Values(primary="mixed", secondary=["fc"], series=key)
+        return values._matching(None, Reader(), v, fc, mixed, key, None)
+
+    assert matched("a") == ["a"]  # its own layer is the forecast's
+    assert matched("b") == []  # its own layer isn't
 
 
 def test_values_in_another_unit_and_over_a_period(client, lake, jobs, tables):  # noqa: F811
