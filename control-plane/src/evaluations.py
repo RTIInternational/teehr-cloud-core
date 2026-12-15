@@ -108,11 +108,10 @@ def _qualified_layers(series: pa.Table, owner: str) -> pa.Table:
         return series
     i = series.schema.get_field_index("location_layer")
     layers = series["location_layer"]
-    named = pc.if_else(
-        pc.starts_with(layers, f"{refs.PUBLIC}."),
-        layers,
-        pc.binary_join_element_wise(owner, layers, "."),
+    joined = pc.binary_join_element_wise(  # scalars of the column's type (Iceberg's is large)
+        pa.scalar(owner, layers.type), layers, pa.scalar(".", layers.type)
     )
+    named = pc.if_else(pc.starts_with(layers, f"{refs.PUBLIC}."), layers, joined)
     return series.set_column(i, series.schema.field(i), named)
 
 

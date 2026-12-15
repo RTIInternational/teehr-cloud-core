@@ -135,15 +135,16 @@ def test_pairing_on_keys_stays_within_a_layer(client, public):
     assert resp.status_code == 200, resp.text
 
 
-def test_layers_are_named_alike_across_projects():
+@pytest.mark.parametrize("kind", ["string", "large_string"])
+def test_layers_are_named_alike_across_projects(kind):
     """A layer named from its own project (``usgs_gages`` in public) and from another
     (``public.usgs_gages``) is the same layer to the engine."""
     import pyarrow as pa
 
     from src.evaluations import _qualified_layers
 
-    series = pa.table({"series_key": ["a", "b", "c"],
-                       "location_layer": ["usgs_gages", "public.usgs_gages", None]})  # fmt: skip
+    layers = pa.array(["usgs_gages", "public.usgs_gages", None], getattr(pa, kind)())
+    series = pa.table({"series_key": ["a", "b", "c"], "location_layer": layers})
     assert _qualified_layers(series, "public")["location_layer"].to_pylist() == [
         "public.usgs_gages", "public.usgs_gages", None
     ]  # fmt: skip
