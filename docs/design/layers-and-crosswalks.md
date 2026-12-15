@@ -100,6 +100,10 @@ a spec's inputs):
 - `<project>.<name>` for any other project the caller can read may come later; the dotted form
   leaves room for it. Not in this phase.
 
+In an evaluation, a series' `location_layer` reads as `<project>.<name>` (e.g. `public.usgs_gages`),
+however its dataset wrote it, so one layer has one name across projects: what an `attribute` field
+or `on_attribute` sees.
+
 ## Uploads
 
 Same flow as timeseries (`create` → PUT → `inspect` → `ingest`), with `kind: layer` or
