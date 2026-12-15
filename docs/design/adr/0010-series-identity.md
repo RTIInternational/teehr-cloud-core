@@ -75,7 +75,11 @@ kind of series."
   the layer, and `(location_layer, location_key)` identifies a location. Without prefixes, keys from
   different sources or versions can match by chance: a 3.0 crosswalk on 3.1 data would pair the
   8,028 reach IDs the two share and give 487 gauges the wrong reach, where prefixed keys gave no
-  pairs. Guards catch this where it can happen: a crosswalk must link the inputs' series tables
-  (the control plane when it plans a run, and teehr-core's planner); pairing on `series_key` or
-  `location_key` stays within one location layer; loading a layer refuses repeated keys. This
+  pairs. So keys match only within a named context, wherever keys are joined (teehr-core's
+  planner, local or on the platform, and dashboards): a crosswalk must link the primary's series
+  table to each secondary's (a persistence or blend's forecast included), either way round; a
+  derived dataset must be built from the primary's series table; keys pair on `series_key` or
+  `location_key` only within a location layer (or, with none, a series table), with a warning when
+  inputs share none. Where a name is missing, the check refuses rather than skips. Loading a layer
+  refuses repeated keys. teehr-core's `tests/test_key_collisions.py` covers each join. This
   differs from VeriRace (ADR-0011), and is listed in teehr-shared-eval-spec's known differences.

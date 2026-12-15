@@ -48,6 +48,21 @@ def resolve(session: Session, project: Project, ref: str) -> Resolved | None:
     return None if dataset is None else Resolved(owner, dataset)
 
 
+def qualified(owner: str, ref: str | None) -> str | None:
+    """``ref`` as ``project.name``, ``owner`` being the project it is relative to: how
+    series tables and layers are compared across projects."""
+    if not ref:
+        return None
+    project, name = split(ref)
+    return f"{project or owner}.{name}"
+
+
+def named(found: Resolved, prop: str) -> str | None:
+    """The dataset a reference property of ``found`` names (its ``series_table``,
+    ``location_layer``, ...), as :func:`qualified`."""
+    return qualified(found.project.name, (found.dataset.properties or {}).get(prop))
+
+
 def qualify(owner: Project, current: Project, name: str) -> str:
     """How ``current`` refers to dataset ``name`` of ``owner``."""
     return name if owner.id == current.id else f"{owner.name}.{name}"

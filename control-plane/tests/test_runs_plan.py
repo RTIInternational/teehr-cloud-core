@@ -97,9 +97,11 @@ def test_the_relation_must_link_the_inputs(client, datasets):
 
 
 def test_the_engine_gets_the_series_tables(client, datasets, db_url):
-    """So teehr-core can check the crosswalk too, turned round when it runs right to left."""
+    """So teehr-core checks the crosswalk too, and turns it round when it runs right to
+    left."""
     from sqlalchemy import select
     from sqlalchemy.orm import Session
+    from teehr_core.engine import build_plan
 
     from src.db import make_engine
     from src.evaluations import catalog_from, manifest, parse
@@ -109,10 +111,9 @@ def test_the_engine_gets_the_series_tables(client, datasets, db_url):
     with Session(make_engine(db_url)) as session:
         flood = session.scalar(select(Project).where(Project.name == "flood"))
         for relation in ("usgs_nwm", "nwm_usgs"):
-            catalog = catalog_from(
-                manifest(session, flood, parse(spec(relation=relation)))
-            )
-            xw = catalog[relation]
+            parsed = parse(spec(relation=relation))
+            catalog = catalog_from(manifest(session, flood, parsed))
+            xw = build_plan(parsed, catalog).relation
             assert (xw.left_series_table, xw.right_series_table) == (
                 "flood.usgs_obs_series",
                 "flood.nwm_sr_series",
@@ -120,7 +121,7 @@ def test_the_engine_gets_the_series_tables(client, datasets, db_url):
             assert catalog["usgs_obs"].series_table == "flood.usgs_obs_series"
 
 
-def test_pairing_on_keys_stays_within_a_layer(client, public):
+def test_keys_pair_only_within_a_layer(client, public):
     from tests.test_layers import layer
 
     layer(client, "gauges")
@@ -128,11 +129,13 @@ def test_pairing_on_keys_stays_within_a_layer(client, public):
     timeseries(client, "sim", role="simulated", location_layer="gauges")
     timeseries(client, "sim2", role="simulated", location_layer="public.usgs_gages")
     on_keys = {"pair": {"on_attribute": "location_key"}}
-    [error] = problems(client.post(URL, json={**spec("obs", ("sim",)), **on_keys},
-                                   headers=ALICE))  # fmt: skip
-    assert error["type"] == "plan" and "different location layers" in error["msg"]
+    resp = client.post(URL, json={**spec("obs", ("sim",)), **on_keys}, headers=ALICE)
+    assert resp.status_code == 200, resp.text
+    [warning] = resp.json()["warnings"]
+    assert "'sim' pairs with no 'obs' series" in warning and "flood.gauges" in warning
     resp = client.post(URL, json={**spec("obs", ("sim2",)), **on_keys}, headers=ALICE)
     assert resp.status_code == 200, resp.text
+    assert resp.json()["warnings"] == []
 
 
 @pytest.mark.parametrize("kind", ["string", "large_string"])
@@ -284,6 +287,28 @@ def test_specs_using_derived_datasets_plan(client, datasets):
     body["inputs"]["secondary"].append({"generate": "climatology", "from": "usgs_clim"})
     resp = client.post(URL, json=body, headers=ALICE)
     assert resp.status_code == 200, resp.text
+
+
+def test_inputs_keyed_by_other_series_are_refused(client, datasets):
+    """Keys are source IDs: a derived dataset built from other observations, or a
+    persistence grid from another forecast's series, would pair quietly."""
+    timeseries(client, "other_obs")
+    timeseries(client, "nwm30_sr", role="forecast")
+    derived(client, "percentiles", "other_p", observed="other_obs")
+    derived(client, "climatology", "other_clim", observed="other_obs")
+    field = {"name": "p90", "fn": "percentile", "from": "other_p", "percentile": 90}
+    clim = {"generate": "climatology", "from": "other_clim"}
+    persistence = {"generate": "persistence", "like": "nwm30_sr", "max_age": "PT2H"}
+    for body in (spec(fields=[field]), _with(spec(), clim)):
+        [error] = problems(client.post(URL, json=body, headers=ALICE))
+        assert "built from series table flood.other_obs_series" in error["msg"]
+    [error] = problems(client.post(URL, json=_with(spec(), persistence), headers=ALICE))
+    assert error["loc"] == ["body", "pair", "relation"]
+
+
+def _with(body, secondary):
+    body["inputs"]["secondary"].append(secondary)
+    return body
 
 
 def test_a_derived_dataset_must_be_the_kind_a_spec_uses(client, datasets):

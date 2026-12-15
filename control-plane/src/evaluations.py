@@ -95,15 +95,8 @@ def _empty(columns: list[dict] | None) -> pa.Table:
     return arrow_schema(columns or []).empty_table()
 
 
-def _qualified(owner: str, ref: str) -> str:
-    """A dataset reference as ``project.name``, ``owner`` being the project it is
-    relative to: how the engine compares series tables and layers across projects."""
-    project, name = refs.split(ref)
-    return f"{project or owner}.{name}"
-
-
 def _qualified_layers(series: pa.Table, owner: str) -> pa.Table:
-    """``series`` with its own location layers (if any) as :func:`_qualified`."""
+    """``series`` with its own location layers (if any) as :func:`refs.qualified`."""
     if "location_layer" not in series.column_names:
         return series
     i = series.schema.get_field_index("location_layer")
@@ -175,6 +168,10 @@ def manifest(
                     "name": series.dataset.name,
                     "columns": series.dataset.columns or [],
                 }
+        elif record.kind in DERIVED and props.get("observed"):
+            # Keyed by the series of the observed dataset it was built from.
+            observed = refs.resolve(session, found.project, props["observed"])
+            entry["series_table"] = observed and refs.named(observed, "series_table")
         datasets[name] = entry
     reversed_ = False
     if spec.pair.relation:
@@ -202,7 +199,9 @@ def manifest(
 #: The dataset properties the engine is given (:func:`catalog_from`): what changes a run's
 #: results. Runs compare only these between versions of an input (``incremental``), so a
 #: property that only describes a dataset (its inventory, its source) doesn't make the next
-#: run full. A property the engine needs goes here, and nowhere else.
+#: run full. The names that key a dataset's series (its series table, location layer,
+#: crosswalk sides, a derived dataset's observed) are given too, but are fixed when it's
+#: made, so runs needn't compare them.
 ENGINE_PROPERTIES = ("role", "variable", "unit", "statistic", "period")
 
 
@@ -217,8 +216,7 @@ def catalog_from(
     labels: dict[str, pa.Table] | None = None,
 ) -> Catalog:
     """The engine catalog for a :func:`manifest`: with the rows read for each
-    dataset and its series table, or (planning) none. A relation that runs right
-    to left is turned round, so its left keys are the primary side's."""
+    dataset and its series table, or (planning) none."""
     rows, series_rows = rows or {}, series_rows or {}
     datasets = []
     for name, d in manifest_["datasets"].items():
@@ -232,14 +230,13 @@ def catalog_from(
                 series = _empty(d["series"]["columns"])
             if series is not None:
                 series = _qualified_layers(series, d["project"])
-            layer = d["properties"].get("location_layer")
             datasets.append(
                 EngineDataset(
                     name=name, role=props["role"], table=table, series=series,
                     variable=props.get("variable"), unit=props.get("unit"),
                     statistic=props.get("statistic"), period=props.get("period"),
-                    series_table=_qualified(d["project"], d["properties"]["series_table"]),
-                    location_layer=layer and _qualified(d["project"], layer),
+                    series_table=_named(d, "series_table"),
+                    location_layer=_named(d, "location_layer"),
                 )
             )  # fmt: skip
         elif d["kind"] in DERIVED:  # read as auxiliary, in the observed unit
@@ -247,22 +244,15 @@ def catalog_from(
                 EngineDataset(
                     name, "auxiliary", table, kind=d["kind"],
                     variable=props.get("variable"), unit=props.get("unit"),
+                    series_table=d.get("series_table"),
                 )
             )  # fmt: skip
         elif d["kind"] == CROSSWALK:
-            left, right = (
-                _linked(d, f"{side}_series_table") for side in ("left", "right")
-            )
-            if manifest_["relation_reversed"]:
-                swap = {"left_key": "right_key", "right_key": "left_key"}
-                table = table.rename_columns(
-                    [swap.get(c, c) for c in table.column_names]
-                )
-                left, right = right, left
             datasets.append(
                 EngineDataset(
                     name, "auxiliary", table, kind="crosswalk",
-                    left_series_table=left, right_series_table=right,
+                    left_series_table=_named(d, "left_series_table"),
+                    right_series_table=_named(d, "right_series_table"),
                 )
             )  # fmt: skip
         else:  # layers (within fields), series and plain tables
@@ -286,38 +276,27 @@ def catalog_from(
         raise _problem(str(exc), "contract") from None
 
 
-def _linked(crosswalk: dict[str, Any], prop: str) -> str | None:
-    """A crosswalk's series table (``prop``) as :func:`_qualified`."""
-    ref = (crosswalk["properties"] or {}).get(prop)
-    return _qualified(crosswalk["project"], ref) if ref else None
-
-
-def _series_of(found: refs.Resolved) -> str | None:
-    props = found.dataset.properties or {}
-    if found.dataset.kind != TIMESERIES or not props.get("series_table"):
-        return None
-    return _qualified(found.project.name, props["series_table"])
+def _named(d: dict[str, Any], prop: str) -> str | None:
+    """A manifest dataset's reference property, as :func:`refs.qualified`."""
+    return refs.qualified(d["project"], (d["properties"] or {}).get(prop))
 
 
 def _check_relation(spec: EvaluationSpec, records: dict) -> bool:
-    """The crosswalk must link the primary's series to each secondary's; returns
-    whether it does so right to left (its left side holds the secondary keys)."""
+    """The crosswalk must link the primary's series to each secondary's (a
+    persistence or blend's: its forecast's); returns whether it does so right to left
+    (its left side holds the secondary keys)."""
     xw = records[spec.pair.relation]
     if xw.dataset.kind != CROSSWALK:
         raise _problem(
             f"relation '{spec.pair.relation}' is a {xw.dataset.kind}, not a crosswalk",
             "relation", "pair", "relation",
         )  # fmt: skip
-    props = xw.dataset.properties or {}
-    left, right = (
-        _qualified(xw.project.name, props[f"{side}_series_table"])
-        for side in ("left", "right")
-    )
-    primary = _series_of(records[spec.inputs.primary.dataset])
+    left, right = (refs.named(xw, f"{side}_series_table") for side in ("left", "right"))
+    primary = refs.named(records[spec.inputs.primary.dataset], "series_table")
     secondaries = [
-        _series_of(records[p.dataset])
+        refs.named(records[p.source], "series_table")
         for p in spec.inputs.secondary
-        if not isinstance(p, GeneratedInput)
+        if not (isinstance(p, GeneratedInput) and p.generate == "climatology")
     ]
     try:
         return relation_direction(spec.pair.relation, left, right, primary, secondaries)
@@ -434,8 +413,9 @@ def plan(session: Session, project: Project, body: Any) -> PlanSummary:
         for stage in planned.spec.aggregate
     ]
     return PlanSummary(
-        spec, found, planned.unit, inputs, relation, stages, warnings(spec)
-    )
+        spec, found, planned.unit, inputs, relation, stages,
+        warnings(spec) + list(planned.warnings),
+    )  # fmt: skip
 
 
 def spec_hash(spec: EvaluationSpec) -> str:

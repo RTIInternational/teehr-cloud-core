@@ -70,8 +70,9 @@ A crosswalk links the series of two **series tables**, named at registration:
 - **Key:** (`left_key`, `right_key`). One-to-one, many-to-one and many-to-many are all allowed.
 - Naming the sides by series table fits families that share one (the NWM forecast ranges share a
   series table, so one crosswalk serves all of them).
-- A spec's `pair.relation` checks that its primary and secondary datasets' series tables are the
-  crosswalk's two sides, in either order (the crosswalk is role-neutral).
+- A spec's `pair.relation` checks that its primary and secondary datasets' series tables (a
+  persistence or blend's: its `like` forecast's) are the crosswalk's two sides, in either order
+  (the crosswalk is role-neutral). Dashboards' hydrographs check it the same way.
 
 ### Checks on write
 
@@ -102,7 +103,8 @@ a spec's inputs):
 
 In an evaluation, a series' `location_layer` reads as `<project>.<name>` (e.g. `public.usgs_gages`),
 however its dataset wrote it, so one layer has one name across projects: what an `attribute` field
-or `on_attribute` sees.
+or `on_attribute` sees. Keys pair on `series_key` or `location_key` only within one layer (or, with
+none, one series table), in evaluations and dashboards alike.
 
 ## Uploads
 
