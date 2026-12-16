@@ -3,7 +3,8 @@ xpublish REST service for icechunk gridded data.
 
 Serves raster tiles via TilesPlugin (each repo's data group plus its /overviews levels) and
 point queries via CfEdrPlugin (reads from each repo's data group: /data, or /references
-when the repo isn't materialized).
+when the repo isn't materialized). Besides xpublish-tiles' own styles, tiles take
+style=classed/<variant>: fixed classes with uneven breaks (see classed_renderer.py).
 
 Environment variables:
   ICECHUNK_BUCKET        S3 bucket that holds all icechunk repos.
@@ -52,10 +53,12 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 from xpublish_edr import CfEdrPlugin
 from xpublish_tiles import lib as xpublish_tiles_lib
+from xpublish_tiles.render import RenderRegistry
 from xpublish_tiles.xpublish.tiles import TilesPlugin
 
 from .auth import KeycloakJWTValidator, resolve_identity
 from .authz import is_permitted, is_request_permitted, parse_access_rules, unmatched
+from .classed_renderer import ClassedRasterRenderer
 from .config import config
 from .credentials import (
     CREDENTIALS_TTL_SECONDS,
@@ -140,6 +143,9 @@ def build_app() -> FastAPI:
         discovery_ttl_seconds=discovery_ttl,
         on_repos_changed=warn_unmatched_repo_rules,
     )
+
+    # Tile and legend requests find styles in this registry
+    RenderRegistry.register(ClassedRasterRenderer)
 
     rest = xpublish.Rest(
         datasets={},

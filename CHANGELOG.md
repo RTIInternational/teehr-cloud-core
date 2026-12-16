@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased (classed tile styles for snow)
+
+### Summary
+- Tiles take `style=classed/<variant>`, which colors each pixel by the class its value falls in, so classes can have
+  uneven breaks. Four variants: `nohrsc_depth` and `nohrsc_swe` (NOHRSC's snow classes and colors) and
+  `contrast_depth` and `contrast_swe` (the same classes in a color-blind-safe palette).
+
+### What Changed
+- `xpublish-api/src/classed_renderer.py`: the `classed` renderer, extending xpublish-tiles' raster renderer and
+  replacing only its coloring, plus the class sets. The legend's JSON has `type: "classed"` with a `classes` list,
+  and `stops` that give each class's color at both its edges. The legend isn't drawn as an image (422).
+- `xpublish-api/src/main.py`: registers the renderer.
+
+### Why
+- The raster style spreads a colormap linearly over `colorscalerange`, in 256 steps. NOHRSC's breaks run from 1 mm to
+  2000 mm (SWE) and 10 mm to 20 m (depth), so the shallow classes merged.
+
+### Using it
+- Pass `colorscalerange` as the variant's first and last break in the data's stored units: 1–2000 mm for SWE,
+  10–20000 mm for depth. The breaks between are placed in proportion, which handles stored units other than mm.
+- Values below the first break follow `belowmincolor` (`transparent` hides them, as NOHRSC shows no snow). Values
+  above the last follow `abovemaxcolor`.
+- The variants don't appear in a dataset's style list in the tiles metadata, which xpublish-tiles fixes at `raster`
+  and `polygons`. Clients name them directly.
+
 ## Unreleased (configurable SMTP auth)
 
 ### Summary
