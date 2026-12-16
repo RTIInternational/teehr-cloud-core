@@ -280,6 +280,16 @@ def _coerce(value, other):
     return pa.scalar(stored, t)
 
 
+def _one_string_type(values: list) -> tuple[list, pa.DataType]:
+    """``values`` as one string type, for joining: Iceberg reads give large strings,
+    literals plain ones, and Arrow won't join the two."""
+    arrays = [v for v in values if isinstance(v, (pa.Array, pa.ChunkedArray))]
+    kind = (pa.large_string() if any(pa.types.is_large_string(v.type) for v in arrays)
+            else pa.string())  # fmt: skip
+    return [v.cast(kind) if isinstance(v, (pa.Array, pa.ChunkedArray))
+            else pa.scalar(v, kind) for v in values], kind  # fmt: skip
+
+
 def _pair(node, table):
     left, right = _eval(node.this, table), _eval(node.expression, table)
     return _coerce(left, right), _coerce(right, left)
@@ -366,8 +376,8 @@ def _evaluate(node: exp.Expression, table: pa.Table):
     if kind in (exp.Concat, exp.DPipe):
         parts = (node.expressions if kind is exp.Concat
                  else [node.this, node.expression])  # fmt: skip
-        values = [_eval(p, table) for p in parts]
-        return pc.binary_join_element_wise(*values, "")
+        values, kind = _one_string_type([_eval(p, table) for p in parts])
+        return pc.binary_join_element_wise(*values, pa.scalar("", kind))
     if kind is exp.Like:
         pattern = _literal(node.expression)
         return pc.match_like(_eval(node.this, table), pattern)
