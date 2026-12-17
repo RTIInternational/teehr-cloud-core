@@ -9076,6 +9076,7 @@
     },
     "/v1/projects/{name}/datasets": {
       "get": {
+        "description": "The project's datasets, by name. Needs the read role.",
         "operationId": "list_datasets",
         "parameters": [
           {
@@ -9088,6 +9089,60 @@
               "pattern": "^[a-z][a-z0-9_]{0,59}$",
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "Only datasets of this kind, e.g. weights",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only datasets of this kind, e.g. weights",
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only weights of this layer (<name> or public.<name>); with grid_name, the one weights dataset of a layer on a grid",
+            "in": "query",
+            "name": "layer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only weights of this layer (<name> or public.<name>); with grid_name, the one weights dataset of a layer on a grid",
+              "title": "Layer"
+            }
+          },
+          {
+            "description": "Only weights on this grid",
+            "in": "query",
+            "name": "grid_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only weights on this grid",
+              "title": "Grid Name"
             }
           }
         ],

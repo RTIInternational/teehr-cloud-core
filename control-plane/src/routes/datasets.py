@@ -796,11 +796,16 @@ def _create_weights(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Dataset '{body.name}' already exists",
         )
+    layer = qualify(found.project, project, found.dataset.name)
+    same = _weights(session, project, layer, body.grid_name)
+    if same:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Weights for layer '{layer}' on grid '{body.grid_name}' already "
+            f"exist: '{same[0].name}'",
+        )
     columns, key = weights_columns()
-    metadata = {
-        "layer": qualify(found.project, project, found.dataset.name),
-        "grid_name": body.grid_name,
-    }
+    metadata = {"layer": layer, "grid_name": body.grid_name}
     properties = {"teehr.type": WEIGHTS} | {
         f"teehr.{k}": str(v) for k, v in metadata.items()
     }
@@ -824,6 +829,27 @@ def _create_weights(
     return DatasetOut.model_validate(dataset)
 
 
+def _weights(
+    session: Session,
+    project: Project,
+    layer: str | None = None,
+    grid_name: str | None = None,
+) -> list[Dataset]:
+    """The project's weights datasets, for ``layer`` (as the project refers to it) and
+    ``grid_name`` when given: at most one per layer and grid."""
+    rows = session.scalars(
+        select(Dataset)
+        .where(Dataset.project_id == project.id, Dataset.kind == WEIGHTS)
+        .order_by(Dataset.name)
+    )
+    return [
+        d
+        for d in rows
+        if (layer is None or (d.properties or {}).get("layer") == layer)
+        and (grid_name is None or (d.properties or {}).get("grid_name") == grid_name)
+    ]
+
+
 def _drop_quietly(tables: Tables, identity: Identity, project: Project, name: str):
     try:
         tables.drop_table(identity.token, project.name, name)
@@ -833,12 +859,38 @@ def _drop_quietly(tables: Tables, identity: Identity, project: Project, name: st
 
 @router.get("", operation_id="list_datasets", responses=_errors(401, 404, 503))
 def list_datasets(
-    name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
+    name: ProjectName,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    kind: Annotated[
+        str | None, Query(description="Only datasets of this kind, e.g. weights")
+    ] = None,
+    layer: Annotated[
+        str | None,
+        Query(
+            description="Only weights of this layer (<name> or public.<name>); with "
+            "grid_name, the one weights dataset of a layer on a grid"
+        ),
+    ] = None,
+    grid_name: Annotated[
+        str | None, Query(description="Only weights on this grid")
+    ] = None,
 ) -> list[DatasetOut]:
+    """The project's datasets, by name. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ, metadata=True)
-    rows = session.scalars(
-        select(Dataset).where(Dataset.project_id == project.id).order_by(Dataset.name)
-    )
+    if layer is not None or grid_name is not None:
+        if kind not in (None, WEIGHTS):
+            return []
+        if layer is not None:
+            found = _layer(session, project, layer)
+            layer = qualify(found.project, project, found.dataset.name)
+        rows = _weights(session, project, layer, grid_name)
+    else:
+        query = select(Dataset).where(Dataset.project_id == project.id)
+        if kind is not None:
+            query = query.where(Dataset.kind == kind)
+        rows = list(session.scalars(query.order_by(Dataset.name)))
     return [DatasetOut.model_validate(d) for d in rows]
 
 

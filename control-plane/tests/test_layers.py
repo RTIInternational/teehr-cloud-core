@@ -387,6 +387,38 @@ def test_weights_must_name_a_layer(client, tables):  # noqa: F811
     assert resp.status_code == 422
 
 
+def test_one_weights_dataset_per_layer_and_grid(client, tables):  # noqa: F811
+    layer(client, name="basins")
+    weights = {"type": "weights", "layer": "basins", "grid_name": "nwm_conus"}
+    assert create(client, {**weights, "name": "w1"}).status_code == 201
+    resp = create(client, {**weights, "name": "w2"})
+    assert resp.status_code == 409 and "'w1'" in resp.text
+    assert create(client, {**weights, "name": "w3", "grid_name": "aorc"}).status_code == 201
+
+
+def test_find_weights_by_layer_and_grid(client, tables):  # noqa: F811
+    layer(client, name="basins")
+    layer(client, name="gages")
+    for name, lyr, grid in (("b_nwm", "basins", "nwm_conus"), ("b_aorc", "basins", "aorc"),
+                            ("g_nwm", "gages", "nwm_conus")):  # fmt: skip
+        create(client, {"type": "weights", "name": name, "layer": lyr, "grid_name": grid})
+
+    def names(**params):
+        resp = client.get(DATASETS, params=params, headers=ALICE)
+        assert resp.status_code == 200, resp.text
+        return [d["name"] for d in resp.json()]
+
+    assert names(layer="basins", grid_name="nwm_conus") == ["b_nwm"]
+    assert names(layer="basins") == ["b_aorc", "b_nwm"]
+    assert names(grid_name="nwm_conus") == ["b_nwm", "g_nwm"]
+    assert names(kind="weights") == ["b_aorc", "b_nwm", "g_nwm"]
+    assert names(kind="layer") == ["basins", "gages"]
+    assert names(layer="basins", grid_name="gefs") == []
+    assert names(kind="layer", layer="basins") == []
+    resp = client.get(DATASETS, params={"layer": "nope"}, headers=ALICE)
+    assert resp.status_code == 422
+
+
 def test_a_layer_with_weights_cant_be_deleted(client, tables):  # noqa: F811
     layer(client, name="basins")
     create(client, {"type": "weights", "name": "w", "layer": "basins",
@@ -418,6 +450,11 @@ def test_public_layers_are_referred_to_as_public_name(client, public):
                            "variable": "streamflow", "statistic": "inst",
                            "location_layer": "usgs_gages"})  # fmt: skip
     assert resp.status_code == 422
+    # Weights of public's layer are found by the name the project uses for it.
+    create(client, {"type": "weights", "name": "gages_nwm", "layer": "public.usgs_gages",
+                    "grid_name": "nwm_conus"})  # fmt: skip
+    found = client.get(DATASETS, params={"layer": "public.usgs_gages"}, headers=ALICE)
+    assert [d["name"] for d in found.json()] == ["gages_nwm"]
     # Public's layer can't be deleted while a project uses it.
     resp = client.delete("/v1/projects/public/datasets/usgs_gages", headers=ROOT)
     assert resp.status_code == 409 and "flood.obs" in resp.text
