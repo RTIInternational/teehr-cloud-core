@@ -421,7 +421,7 @@ def layer_table(data: pa.Table, mapping: dict, fmt: str) -> pa.Table:
 def check_layer(table: pa.Table, columns: list[dict]) -> pa.Table:
     """The whole layer, checked (geometry, types, repeated keys) and typed."""
     try:
-        typed = conform(prepare_layer(table), columns)
+        typed = conform(prepare_layer(table, columns), columns)
     except DataMismatch as exc:
         raise LoadFailed([str(exc)]) from exc
     repeated = duplicate_keys(typed, ["location_key"])

@@ -72,7 +72,9 @@ def _refs(dataset: Dataset) -> list[str]:
     """The references a dataset's metadata makes."""
     properties = dataset.properties or {}
     return [
-        properties[k] for k in ("location_layer", "left", "right") if properties.get(k)
+        properties[k]
+        for k in ("location_layer", "left", "right", "layer")
+        if properties.get(k)
     ]
 
 

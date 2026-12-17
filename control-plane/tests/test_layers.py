@@ -75,13 +75,14 @@ def test_register_a_layer(client, tables):  # noqa: F811
     }
     assert [c["name"] for c in body["columns"]] == [
         "location_key", "name", "geometry",
-        "bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax", "state",
+        "bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax", "geometry_hash", "state",
     ]  # fmt: skip
     assert body["key_columns"] == ["location_key"]
     key, layout = tables.layouts["gauges"]
     assert layout.sort == ("location_key",) and layout.partition is None
     assert layout.properties["teehr.type"] == "layer"
     assert layout.properties["teehr.crs"] == "EPSG:4326"
+    assert layout.properties["teehr.geometry_hash_method"] == "1"
 
 
 def test_layer_attributes_cant_reuse_layer_columns(client, tables):  # noqa: F811
@@ -111,6 +112,8 @@ def test_layer_writes_take_geojson_or_wkt_and_compute_bounds(client, tables):  #
     assert (point.x, point.y) == (-69.7, 46.7)
     assert data["bbox_xmin"].to_pylist() == [-69.7, -70.0]
     assert data["bbox_ymax"].to_pylist() == [46.7, 46.0]
+    hashes = data["geometry_hash"].to_pylist()
+    assert len(set(hashes)) == 2 and all(len(h) == 32 for h in hashes)
     mode, _, _ = tables.writes[-1]
     assert mode == "upsert"
 
@@ -125,6 +128,13 @@ def test_layer_writes_take_wkb_in_arrow(client, tables):  # noqa: F811
     )
     assert write_arrow(client, "gauges", table).status_code == 201
     assert last_write(tables, "gauges")["bbox_xmax"].to_pylist() == [10.0]
+
+
+def test_a_sent_geometry_hash_is_replaced(client, tables):  # noqa: F811
+    layer(client)
+    rows = [{"location_key": "a", "geometry": "POINT (10 20)", "geometry_hash": "x"}]
+    assert write(client, "gauges", rows).status_code == 201
+    assert last_write(tables, "gauges")["geometry_hash"].to_pylist() != ["x"]
 
 
 def test_every_geometry_problem_is_reported(client, tables):  # noqa: F811
@@ -346,6 +356,43 @@ def test_deleting_what_others_refer_to_is_refused(client, tables):  # noqa: F811
     assert resp.status_code == 409 and "flood.xw" in resp.text
     assert client.delete(f"{DATASETS}/xw", headers=ALICE).status_code == 204
     assert client.delete(f"{DATASETS}/sim", headers=ALICE).status_code == 204
+
+
+# --- weights ------------------------------------------------------------------
+
+
+def test_register_weights(client, tables):  # noqa: F811
+    layer(client, name="basins")
+    resp = create(client, {"type": "weights", "name": "basins_nwm",
+                           "layer": "basins", "grid_name": "nwm30_conus_forcing"})  # fmt: skip
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["kind"] == "weights"
+    assert body["weights"] == {"layer": "basins", "grid_name": "nwm30_conus_forcing"}
+    assert body["key_columns"] == ["location_key", "row", "col"]
+    assert [c["name"] for c in body["columns"]] == [
+        "location_key", "row", "col", "fraction_covered", "geometry_hash",
+    ]  # fmt: skip
+    _, layout = tables.layouts["basins_nwm"]
+    assert layout.sort == ("location_key", "row", "col")
+    assert layout.properties["teehr.layer"] == "basins"
+    rows = [{"location_key": "b1", "row": 3, "col": 4, "fraction_covered": 0.25}]
+    assert write(client, "basins_nwm", rows).status_code == 201
+
+
+def test_weights_must_name_a_layer(client, tables):  # noqa: F811
+    timeseries(client, "obs")
+    resp = create(client, {"type": "weights", "name": "w", "layer": "obs",
+                           "grid_name": "g"})  # fmt: skip
+    assert resp.status_code == 422
+
+
+def test_a_layer_with_weights_cant_be_deleted(client, tables):  # noqa: F811
+    layer(client, name="basins")
+    create(client, {"type": "weights", "name": "w", "layer": "basins",
+                    "grid_name": "g"})  # fmt: skip
+    resp = client.delete(f"{DATASETS}/basins", headers=ALICE)
+    assert resp.status_code == 409 and "flood.w" in resp.text
 
 
 @pytest.fixture

@@ -20,12 +20,14 @@ from teehr_core.model.dataset_types import (
     TABLE,
     TIMESERIES,
     TYPED,
+    WEIGHTS,
     crosswalk_columns,
     derived_columns,
     inventory_columns,
     layer_columns,
     series_columns,
     timeseries_columns,
+    weights_columns,
 )
 
 __all__ = [
@@ -43,10 +45,12 @@ __all__ = [
     "TABLE",
     "TIMESERIES",
     "TYPED",
+    "WEIGHTS",
     "crosswalk_columns",
     "derived_columns",
     "inventory_columns",
     "layer_columns",
     "series_columns",
     "timeseries_columns",
+    "weights_columns",
 ]

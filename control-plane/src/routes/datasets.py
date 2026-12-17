@@ -40,6 +40,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from teehr_core.model.geometry import GEOMETRY_HASH_METHOD
 
 from src import drain
 from src.auth import Identity
@@ -53,12 +54,14 @@ from src.dataset_types import (
     TABLE,
     TIMESERIES,
     TYPED,
+    WEIGHTS,
     crosswalk_columns,
     derived_columns,
     inventory_columns,
     layer_columns,
     series_columns,
     timeseries_columns,
+    weights_columns,
 )
 from src.delegation import Delegation, Sealer, get_delegation, get_sealer
 from src.domains import convert, lookup, unit_symbol
@@ -128,6 +131,7 @@ from src.schemas import (
     PartitionRowsOut,
     TimeRangeOut,
     TimeseriesCreate,
+    WeightsCreate,
     WriteOut,
 )
 from src.staging import Staging, get_tiles
@@ -342,6 +346,10 @@ def create_dataset(
         )
     if isinstance(body, DerivedCreate):
         return _create_derived(
+            body, project, my_role, session, identity, _require_tables(tables)
+        )
+    if isinstance(body, WeightsCreate):
+        return _create_weights(
             body, project, my_role, session, identity, _require_tables(tables)
         )
     if not (
@@ -684,7 +692,11 @@ def _create_layer_or_crosswalk(
     }
     if kind == LAYER:
         # GeoParquet-style: what the geometry column holds, for readers.
-        properties |= {"teehr.geometry_encoding": "WKB", "teehr.crs": "EPSG:4326"}
+        properties |= {
+            "teehr.geometry_encoding": "WKB",
+            "teehr.crs": "EPSG:4326",
+            "teehr.geometry_hash_method": GEOMETRY_HASH_METHOD,
+        }
     _create_table(
         tables,
         identity,
@@ -756,6 +768,50 @@ def _create_derived(
         project_id=project.id,
         name=body.name,
         kind=body.type,
+        description=body.description,
+        columns=list(columns),
+        key_columns=key,
+        properties=metadata,
+        table_identifier=f"{project.name}.{body.name}",
+        created_by=identity.subject,
+    )
+    _commit_new(session, dataset)
+    session.refresh(dataset)
+    return DatasetOut.model_validate(dataset)
+
+
+def _create_weights(
+    body: WeightsCreate,
+    project: Project,
+    my_role: Role | None,
+    session: Session,
+    identity: Identity,
+    tables: Tables,
+) -> DatasetOut:
+    """A layer's coverage weights on a grid: its columns from teehr-core, its layer
+    and grid in its metadata. Empty until a build fills it."""
+    found = _layer(session, project, body.layer)
+    if _exists(session, project, body.name):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Dataset '{body.name}' already exists",
+        )
+    columns, key = weights_columns()
+    metadata = {
+        "layer": qualify(found.project, project, found.dataset.name),
+        "grid_name": body.grid_name,
+    }
+    properties = {"teehr.type": WEIGHTS} | {
+        f"teehr.{k}": str(v) for k, v in metadata.items()
+    }
+    _create_table(
+        tables, identity, project, my_role, body.name, list(columns), key,
+        Layout(sort=tuple(key), properties=properties),
+    )  # fmt: skip
+    dataset = Dataset(
+        project_id=project.id,
+        name=body.name,
+        kind=WEIGHTS,
         description=body.description,
         columns=list(columns),
         key_columns=key,
@@ -1081,7 +1137,7 @@ def write_dataset(
             raise _unprocessable("No rows to write")
         provided = list(data.column_names)
         if record.kind == LAYER:
-            data = prepare_layer(data)
+            data = prepare_layer(data, columns)
         if record.kind == TIMESERIES:
             # A timeseries row is a whole record from its source: leaving a column
             # out would null it (e.g. wipe a qualifier code), so it's refused.

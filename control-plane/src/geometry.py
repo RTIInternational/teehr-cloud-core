@@ -12,11 +12,13 @@ import json
 import numpy as np
 import pyarrow as pa
 import shapely
+from teehr_core.model.geometry import geometry_hash
 
 from src.dataset_types import BBOX
 from src.tables import DataMismatch
 
 GEOJSON = "application/geo+json"
+HASH = "geometry_hash"  # computed on write, like the bounds
 EXAMPLES = 5
 
 # GeoParquet 1.1: no "crs" means OGC:CRS84 (EPSG:4326, longitude/latitude).
@@ -48,9 +50,10 @@ def _parse(column: pa.ChunkedArray) -> np.ndarray:
     )
 
 
-def prepare_layer(data: pa.Table) -> pa.Table:
-    """Check a layer's geometries and give it WKB geometry and bounds columns.
-    Raises DataMismatch with every problem found."""
+def prepare_layer(data: pa.Table, columns: list[dict]) -> pa.Table:
+    """Check a layer's geometries and give it WKB geometry and bounds columns, and
+    each geometry's hash where the layer has a ``geometry_hash`` column (``columns``:
+    the layer's). Raises DataMismatch with every problem found."""
     if "geometry" not in data.column_names:
         raise DataMismatch("missing required column 'geometry'")
     column = data["geometry"]
@@ -90,10 +93,13 @@ def prepare_layer(data: pa.Table) -> pa.Table:
     if problems:
         raise DataMismatch("; ".join(problems))
     wkb = pa.array(shapely.to_wkb(geoms, output_dimension=2).tolist(), pa.binary())
-    out = data.drop_columns([c for c in (*BBOX, "geometry") if c in data.column_names])
+    computed = (*BBOX, "geometry", HASH)
+    out = data.drop_columns([c for c in computed if c in data.column_names])
     out = out.append_column("geometry", wkb)
     for i, name in enumerate(BBOX):
         out = out.append_column(name, pa.array(bounds[:, i], pa.float64()))
+    if any(c["name"] == HASH for c in columns):
+        out = out.append_column(HASH, geometry_hash(geoms))
     return out
 
 

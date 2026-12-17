@@ -404,6 +404,26 @@ class DerivedCreate(StrictInput):
     )
 
 
+class WeightsCreate(StrictInput):
+    """A `weights` dataset: a layer's coverage weights on a grid, one row per polygon
+    and grid cell it covers (`fraction_covered`, 0 to 1), for mean areal values. One
+    per (grid, layer); a build fills it, or replaces it whole, in one commit."""
+
+    type: Literal["weights"]
+    name: str = Field(
+        pattern=PROJECT_NAME_PATTERN, description="Unique within the project"
+    )
+    description: str | None = Field(default=None, max_length=2000)
+    layer: str = Field(
+        pattern=DATASET_REF_PATTERN,
+        description="The layer whose polygons it weights (`<name>` or `public.<name>`)",
+    )
+    grid_name: str = Field(
+        pattern=PROJECT_NAME_PATTERN,
+        description="The grid its rows and columns index (e.g. `nwm30_conus_forcing`)",
+    )
+
+
 def _dataset_type(value) -> str:
     if isinstance(value, dict):
         return value.get("type", "table")
@@ -417,7 +437,8 @@ DatasetRegistration = Annotated[
     | Annotated[CrosswalkCreate, Tag("crosswalk")]
     | Annotated[DerivedCreate, Tag("climatology")]
     | Annotated[DerivedCreate, Tag("percentiles")]
-    | Annotated[DerivedCreate, Tag("naive_scale")],
+    | Annotated[DerivedCreate, Tag("naive_scale")]
+    | Annotated[WeightsCreate, Tag("weights")],
     Discriminator(_dataset_type),
 ]
 
@@ -513,6 +534,13 @@ class InventoryOut(BaseModel):
     timeseries: str = Field(description="The timeseries it describes")
 
 
+class WeightsOut(BaseModel):
+    """A weights dataset's dataset-level metadata."""
+
+    layer: str = Field(description="The layer whose polygons it weights")
+    grid_name: str = Field(description="The grid its rows and columns index")
+
+
 class DatasetUpdate(StrictInput):
     description: str | None = Field(default=None, max_length=2000)
 
@@ -523,7 +551,7 @@ class DatasetOut(BaseModel):
     name: str
     kind: str = Field(
         description="table | timeseries | series | layer | crosswalk | climatology "
-        "| percentiles | naive_scale | inventory"
+        "| percentiles | naive_scale | inventory | weights"
     )
     description: str | None
     columns: list[DatasetColumn]
@@ -543,6 +571,9 @@ class DatasetOut(BaseModel):
     )
     inventory: InventoryOut | None = Field(
         default=None, description="For a series inventory: its metadata"
+    )
+    weights: WeightsOut | None = Field(
+        default=None, description="For a weights dataset: its metadata"
     )
     table: str = Field(
         validation_alias="table_identifier",
@@ -565,7 +596,7 @@ class DatasetOut(BaseModel):
             for name in ("name", "kind", "description", "columns", "key_columns",
                          "table_identifier", "created_by", "created_at")
         }  # fmt: skip
-        if data.kind in ("timeseries", "layer", "crosswalk", "inventory"):
+        if data.kind in ("timeseries", "layer", "crosswalk", "inventory", "weights"):
             out[data.kind] = data.properties or {}
         elif data.kind in ("climatology", "percentiles", "naive_scale"):
             out["derived"] = data.properties or {}

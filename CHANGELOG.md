@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased (gridded v1 domains, weights and geometry hashes)
+
+### Summary
+- New public domain rows for gridded data: periods `three_hours_ending` and `six_hours_ending`, unit `mm/s` and
+  variable `precipitation_rate`.
+- A `weights` dataset type: a layer's coverage of a grid's cells, for mean areal values.
+- New layers get a `geometry_hash` column, computed on write.
+
+### What Changed
+- `control-plane/migrations/versions/0027_gridded_domains.py`: seeds the new periods, unit and variable.
+- `control-plane/src/schemas.py`, `src/routes/datasets.py`: register a `weights` dataset with its `layer` and
+  `grid_name`. Its columns come from teehr-core's `weights_columns()`; responses carry them under `weights`.
+- `control-plane/src/refs.py`: a layer can't be deleted while weights refer to it.
+- `control-plane/src/geometry.py`: layer writes fill `geometry_hash` with teehr-core's `geometry_hash` when the layer
+  has the column. New layer tables record `teehr.geometry_hash_method`.
+
+### Why
+- Gridded v1 integration (teehr-hub #707), Phase 1. The hash lets weights tell which polygons changed since they were
+  built.
+
+### Upgrading
+- Needs teehr-core with `weights_columns` and `teehr_core.model.geometry` (pin bump pending).
+- Layers registered before this have no `geometry_hash` column: writes to them work as before.
+
 ## Unreleased (classed tile styles for snow)
 
 ### Summary
