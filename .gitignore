@@ -11,4 +11,5 @@ secrets.remote.yaml:Zone.Identifier
 __pycache__/
 .python-version
 *.egg-info
+build/
 project.garden.yml
