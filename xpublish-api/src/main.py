@@ -51,6 +51,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
+from teehr_icechunk.read import written_coord_values
 from xpublish_edr import CfEdrPlugin
 from xpublish_tiles import lib as xpublish_tiles_lib
 from xpublish_tiles.render import RenderRegistry
@@ -71,7 +72,7 @@ from .credentials import (
     vend_credentials,
 )
 from .pmtiles import list_pmtiles_layers, read_pmtiles_range, resolve_pmtiles_location
-from .provider import IcechunkDatasetProvider, written_coord_values
+from .provider import IcechunkDatasetProvider
 from .storage import build_storage_kwargs, resolve_icechunk_location
 
 logger = logging.getLogger(__name__)

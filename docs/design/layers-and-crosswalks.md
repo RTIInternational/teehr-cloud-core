@@ -18,6 +18,7 @@ gets checked.
 | `name` | string | optional |
 | `geometry` | binary, not null | **WKB**, EPSG:4326, longitude/latitude order |
 | `bbox_xmin`, `bbox_ymin`, `bbox_xmax`, `bbox_ymax` | double, not null | the geometry's bounds, computed on write |
+| `geometry_hash` | string | a hash of the geometry, computed on write; layers registered before it have no column yet |
 | attribute columns | as declared | named and typed at registration, like timeseries extra columns |
 
 - **WKB in a binary column**, as teehr stores locations today. Trino (`ST_GeomFromBinary`), Spark
@@ -28,6 +29,11 @@ gets checked.
   binary column can't do.
 - The table's properties record the geometry encoding and CRS (GeoParquet-style), so a reader
   doesn't have to know the convention.
+- **`geometry_hash`** changes only when the geometry does, so anything built from a layer (e.g.
+  `weights`) can tell which polygons changed since. teehr-core's `geometry_hash` computes it
+  (coordinates rounded to 1e-7 degrees, normalized, then hashed); the table property
+  `teehr.geometry_hash_method` records the recipe's version. Every layer writer (the API, jobs,
+  notebooks) fills it and the bounds with teehr-core's `prepare_layer`.
 - **Writes upsert on `location_key`**, like timeseries on their key.
 
 ### Checks on write

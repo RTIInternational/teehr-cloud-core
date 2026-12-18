@@ -26,10 +26,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import icechunk as ic
-import numpy as np
 import xarray as xr
-import zarr
 from pydantic import PrivateAttr
+from teehr_icechunk import read
+from teehr_icechunk.repo_const import REFERENCE_TIME, VALUE_TIME
 from xpublish import Plugin, hookimpl
 from xpublish_tiles.multiscale import assign_leaf_xpublish_ids
 
@@ -37,84 +37,18 @@ from .storage import build_s3_client, list_storage_prefixes
 
 logger = logging.getLogger(__name__)
 
-# Names the ingest flows write into repos; must match teehr-icechunk's repo_const. See its spec/gridded-repo-contract.md
-DATA_GROUP_ATTR = "data_group"
-APPEND_DIM_ATTR = "append_dim"
-FIXED_DIMS_ATTR = "fixed_dims"
-LAYOUT_VERSION_ATTR = "layout_version"
-DEFAULT_DATA_GROUP = "/data"
-OVERVIEW_GROUP = "/overviews"
-# Per-step status along the time grid: 0 and up hold data; -1 is not yet written, -2 never published
-STATUS_COORD = "status"
-REFERENCE_TIME = "reference_time"
-VALUE_TIME = "value_time"
-# On-disk layouts this provider serves: 1 is the analysis time grid (also when the attribute is
-# missing), 2 adds forecast axes. Any other value is refused rather than guessed at.
-KNOWN_LAYOUT_VERSIONS = (1, 2)
-
-
-def written_coord_values(ds: xr.Dataset, coord_name: str) -> np.ndarray:
-    """A coordinate's values, without time-grid slots not yet written; unchanged for repos without status.
-
-    For forecasts, whose status is per (cycle, [member], lead), a value is kept if any step along it holds data.
-    """
-    values = ds.coords[coord_name].values
-    status = ds.coords.get(STATUS_COORD)
-    if status is not None and coord_name in status.dims:
-        written = status >= 0
-        values = values[written.any([d for d in status.dims if d != coord_name]).values]
-    return values
-
-
-def _root_attrs(store) -> dict:
-    try:
-        return dict(zarr.open_group(store, mode="r", zarr_format=3).attrs)
-    except (zarr.errors.GroupNotFoundError, FileNotFoundError):
-        return {}
-
 
 def grid_spec(store) -> dict:
-    """The repo's shape from its root attributes: append axis, forecast axes and layout version."""
-    attrs = _root_attrs(store)
-    version = attrs.get(LAYOUT_VERSION_ATTR, 1)
-    if version not in KNOWN_LAYOUT_VERSIONS:
-        raise ValueError(f"Unknown layout_version {version!r}; this provider serves {list(KNOWN_LAYOUT_VERSIONS)}.")
-    return {
-        "append_dim": attrs.get(APPEND_DIM_ATTR, "time"),
-        "fixed_dims": list(attrs.get(FIXED_DIMS_ATTR, [])),
-        "layout_version": version,
-    }
-
-
-def _anonymous_credentials(url_prefix: str):
-    scheme = url_prefix.split("://", 1)[0]
-    if scheme in ("http", "https"):
-        return ic.credentials.HttpAccess
-    if scheme in ("gs", "gcs"):
-        return ic.Credentials.Gcs(ic.credentials.gcs_credentials(anonymous=True))
-    if scheme == "s3":
-        return ic.Credentials.S3(ic.credentials.s3_credentials(anonymous=True))
-    return None
-
-
-def _open_with_virtual_access(storage) -> ic.Repository:
-    """Open a repo with anonymous read access to its virtual chunk containers (e.g. NWM on GCS)."""
-    config = ic.Repository.fetch_config(storage)
-    containers = (config.virtual_chunk_containers if config else None) or {}
-    return ic.Repository.open(
-        storage,
-        authorize_virtual_chunk_access={prefix: _anonymous_credentials(prefix) for prefix in containers},
-    )
-
-
-def _data_group(store) -> str:
-    return _root_attrs(store).get(DATA_GROUP_ATTR, DEFAULT_DATA_GROUP)
+    """The repo's shape from its root attributes (spec/gridded-repo-contract.md in teehr-icechunk):
+    append axis, forecast axes and layout version."""
+    spec = read.read_grid_spec(store)
+    return {"append_dim": spec.append_dim, "fixed_dims": list(spec.fixed_dims), "layout_version": spec.layout_version}
 
 
 def _open_group(store, group: str) -> xr.Dataset:
     # Lazy without dask (one task per chunk made point queries slow);
     # cache=False so a full read is never pinned in the cached dataset
-    ds = xr.open_dataset(store, engine="zarr", group=group, consolidated=False, chunks=None, cache=False)
+    ds = read.open_data(store, group, chunks=None, cache=False)
     # Scalars such as the grid mapping (crs) are coordinates, not variables to map or query
     ds = ds.set_coords([v for v in ds.data_vars if ds[v].ndim == 0])
     if "time" in ds.dims and not ds.indexes["time"].is_monotonic_increasing:
@@ -126,15 +60,6 @@ def _open_group(store, group: str) -> xr.Dataset:
         if VALUE_TIME in ds.coords:
             ds[VALUE_TIME].attrs.pop("standard_name", None)
     return ds
-
-
-def _overview_levels(store) -> dict[str, xr.Dataset]:
-    """The repo's overview levels by factor, e.g. {"2": ..., "4": ...}; empty if none are built yet."""
-    try:
-        group = zarr.open_group(store, path=OVERVIEW_GROUP.strip("/"), mode="r", zarr_format=3)
-    except (zarr.errors.GroupNotFoundError, FileNotFoundError):
-        return {}
-    return {name: _open_group(store, f"{OVERVIEW_GROUP}/{name}") for name, _ in sorted(group.groups(), key=lambda g: int(g[0]))}
 
 
 @dataclass
@@ -157,31 +82,6 @@ class _CacheEntry:
 
     def is_checked(self, ttl: float) -> bool:
         return (time.monotonic() - self.checked_at) < ttl
-
-
-def _ensure_repo_initialized(storage, branch: str) -> None:
-    """Create an empty icechunk repo if one does not already exist.
-
-    On first deployment the repo may not yet exist, which would cause
-    ``ic.Repository.open()`` to raise ``icechunk.IcechunkError``.  This
-    function guards against that by creating the repo and writing empty
-    placeholder zarr groups for ``/overviews`` and ``/data`` so that
-    ``xr.open_datatree`` and ``xr.open_zarr`` succeed at startup.  The
-    Prefect ingest workflow will subsequently overwrite both groups with
-    real data using ``mode="w"``.
-    """
-    if ic.Repository.exists(storage):
-        logger.info("Icechunk repo already exists, skipping initialization")
-        return
-
-    logger.info("Icechunk repo not found — creating empty repo with placeholder groups")
-    repo = ic.Repository.create(storage)
-    session = repo.writable_session(branch)
-    empty_ds = xr.Dataset()
-    empty_ds.to_zarr(session.store, group=OVERVIEW_GROUP, mode="w", zarr_format=3, consolidated=False)
-    empty_ds.to_zarr(session.store, group=DEFAULT_DATA_GROUP, mode="w", zarr_format=3, consolidated=False)
-    session.commit("Initialize empty repo placeholder")
-    logger.info("Empty icechunk repo initialized on branch '%s'", branch)
 
 
 class IcechunkDatasetProvider(Plugin):
@@ -355,15 +255,15 @@ class IcechunkDatasetProvider(Plugin):
                 # redundant opens when multiple threads race on a cold cache.
                 if cfg.name not in self._repos:
                     storage = ic.s3_storage(bucket=cfg.bucket, prefix=cfg.prefix, **self._storage_kwargs)
-                    _ensure_repo_initialized(storage, self.branch)
-                    self._repos[cfg.name] = _open_with_virtual_access(storage)
+                    self._repos[cfg.name] = read.open_repo(storage)
         return self._repos[cfg.name]
 
     def _load_datatree(self, dataset_id: str, repo: ic.Repository, kind: str, snapshot_id: str) -> _CacheEntry:
         session = repo.readonly_session(snapshot_id=snapshot_id)
         spec = grid_spec(session.store)
-        ds = _open_group(session.store, _data_group(session.store))
-        overviews = _overview_levels(session.store) if kind == "tiles" else {}
+        ds = _open_group(session.store, read.read_data_group(session.store))
+        groups = read.overview_groups(session.store) if kind == "tiles" else {}
+        overviews = {factor: _open_group(session.store, group) for factor, group in groups.items()}
         if overviews:
             dt = xr.DataTree.from_dict({"1": ds, **overviews})
             dt.attrs["_xpublish_id"] = dataset_id

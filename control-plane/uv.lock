@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 
 [[package]]
@@ -1882,7 +1882,7 @@ requires-dist = [
     { name = "shapely", specifier = ">=2.0" },
     { name = "sqlalchemy", specifier = ">=2.0.25" },
     { name = "sqlglot", specifier = ">=26" },
-    { name = "teehr-core", extras = ["engine", "iceberg"], url = "https://github.com/RTIInternational/teehr-core/archive/6ee4e2a6ac970c28903bb81aa380d1162ef1d0d0.zip" },
+    { name = "teehr-core", extras = ["engine", "iceberg"], url = "https://github.com/RTIInternational/teehr-core/archive/e25f0e3b71db0cac30866e9bc130c2e3c80b17c2.zip" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.27.0" },
 ]
 provides-extras = ["dev"]
@@ -1890,7 +1890,7 @@ provides-extras = ["dev"]
 [[package]]
 name = "teehr-core"
 version = "0.0.1"
-source = { url = "https://github.com/RTIInternational/teehr-core/archive/6ee4e2a6ac970c28903bb81aa380d1162ef1d0d0.zip" }
+source = { url = "https://github.com/RTIInternational/teehr-core/archive/e25f0e3b71db0cac30866e9bc130c2e3c80b17c2.zip" }
 dependencies = [
     { name = "numpy" },
     { name = "pyarrow" },
@@ -1898,7 +1898,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "sqlglot" },
 ]
-sdist = { hash = "sha256:97830de0d519374a88f54341751822931abf59b867dec5cc13408ae01cb19e6f" }
+sdist = { hash = "sha256:f4e00cc3f2a78aac7a2465ff4ea3f8be7721a767809874e243a072ff12ed88ae" }
 
 [package.optional-dependencies]
 engine = [
@@ -1919,9 +1919,10 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pyiceberg", extras = ["pyarrow", "pyiceberg-core"], marker = "extra == 'iceberg'", specifier = ">=0.12,<0.13" },
     { name = "pyyaml", specifier = ">=6" },
+    { name = "shapely", marker = "extra == 'geometry'", specifier = ">=2.1,<3" },
     { name = "sqlglot", specifier = ">=26" },
 ]
-provides-extras = ["engine", "iceberg", "fetch"]
+provides-extras = ["engine", "iceberg", "fetch", "geometry"]
 
 [[package]]
 name = "tenacity"

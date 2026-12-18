@@ -1707,7 +1707,7 @@
             "title": "Key Columns"
           },
           "kind": {
-            "description": "table | timeseries | series | layer | crosswalk | climatology | percentiles | naive_scale | inventory",
+            "description": "table | timeseries | series | layer | crosswalk | climatology | percentiles | naive_scale | inventory | weights",
             "title": "Kind",
             "type": "string"
           },
@@ -1741,6 +1741,17 @@
               }
             ],
             "description": "For a timeseries dataset: its metadata"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeightsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a weights dataset: its metadata"
           }
         },
         "required": [
@@ -6963,6 +6974,89 @@
         "title": "VersionOut",
         "type": "object"
       },
+      "WeightsCreate": {
+        "additionalProperties": false,
+        "description": "A `weights` dataset: a layer's coverage weights on a grid, one row per polygon\nand grid cell it covers (`fraction_covered`, 0 to 1), for mean areal values. One\nper (grid, layer); a build fills it, or replaces it whole or some polygons' rows\n(mode=overwrite with a location_key filter), in one commit.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "grid_name": {
+            "description": "The grid its rows and columns index (e.g. `nwm30_conus_forcing`)",
+            "pattern": "^[a-z][a-z0-9_]{0,59}$",
+            "title": "Grid Name",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer whose polygons it weights (`<name>` or `public.<name>`)",
+            "pattern": "^(public\\.)?[a-z][a-z0-9_]{0,59}$",
+            "title": "Layer",
+            "type": "string"
+          },
+          "name": {
+            "description": "Unique within the project",
+            "pattern": "^[a-z][a-z0-9_]{0,59}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "const": "weights",
+            "title": "Type",
+            "type": "string"
+          },
+          "weights_method": {
+            "description": "How the weights are computed (e.g. `exactextract_coverage`); another method means new weights",
+            "pattern": "^[a-z][a-z0-9_]{0,59}$",
+            "title": "Weights Method",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "name",
+          "layer",
+          "grid_name",
+          "weights_method"
+        ],
+        "title": "WeightsCreate",
+        "type": "object"
+      },
+      "WeightsOut": {
+        "description": "A weights dataset's dataset-level metadata.",
+        "properties": {
+          "grid_name": {
+            "description": "The grid its rows and columns index",
+            "title": "Grid Name",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer whose polygons it weights",
+            "title": "Layer",
+            "type": "string"
+          },
+          "weights_method": {
+            "description": "How the weights are computed",
+            "title": "Weights Method",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "grid_name",
+          "weights_method"
+        ],
+        "title": "WeightsOut",
+        "type": "object"
+      },
       "WithinField": {
         "additionalProperties": false,
         "description": "The polygon of a layer each pair's observed series is in, to group by (e.g. a basin).\n\nEach series' location (the observed dataset's locations layer; a line or polygon by\nits centroid) is matched to the polygons of ``layer`` that contain it, boundaries\nincluded. The value is that polygon's ``attribute`` (default its key); where polygons\noverlap, the one with the smallest key; null when no polygon contains the location.",
@@ -8995,6 +9089,7 @@
     },
     "/v1/projects/{name}/datasets": {
       "get": {
+        "description": "The project's datasets, by name. Needs the read role.",
         "operationId": "list_datasets",
         "parameters": [
           {
@@ -9007,6 +9102,60 @@
               "pattern": "^[a-z][a-z0-9_]{0,59}$",
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "Only datasets of this kind, e.g. weights",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only datasets of this kind, e.g. weights",
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only weights of this layer (<name> or public.<name>); with grid_name, the one weights dataset of a layer on a grid",
+            "in": "query",
+            "name": "layer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only weights of this layer (<name> or public.<name>); with grid_name, the one weights dataset of a layer on a grid",
+              "title": "Layer"
+            }
+          },
+          {
+            "description": "Only weights on this grid",
+            "in": "query",
+            "name": "grid_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only weights on this grid",
+              "title": "Grid Name"
             }
           }
         ],
@@ -9112,6 +9261,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/DerivedCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WeightsCreate"
                   }
                 ],
                 "title": "Body"

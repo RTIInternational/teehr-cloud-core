@@ -1,10 +1,11 @@
 """Unit tests for provider helpers; run from xpublish-api/ with `python -m pytest tests`."""
 import numpy as np
-import pytest
 import pandas as pd
+import pytest
 import xarray as xr
+from teehr_icechunk.read import written_coord_values
 
-from src.provider import IcechunkDatasetProvider, RepoConfig, written_coord_values
+from src.provider import IcechunkDatasetProvider, RepoConfig
 
 TIMES = pd.date_range("2000-01-01", periods=5, freq="D")
 

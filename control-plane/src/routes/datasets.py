@@ -40,6 +40,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from teehr_core.model.geometry import GEOMETRY_HASH_METHOD
 
 from src import drain
 from src.auth import Identity
@@ -53,12 +54,15 @@ from src.dataset_types import (
     TABLE,
     TIMESERIES,
     TYPED,
+    WEIGHTS,
+    WEIGHTS_SORT,
     crosswalk_columns,
     derived_columns,
     inventory_columns,
     layer_columns,
     series_columns,
     timeseries_columns,
+    weights_columns,
 )
 from src.delegation import Delegation, Sealer, get_delegation, get_sealer
 from src.domains import convert, lookup, unit_symbol
@@ -128,6 +132,7 @@ from src.schemas import (
     PartitionRowsOut,
     TimeRangeOut,
     TimeseriesCreate,
+    WeightsCreate,
     WriteOut,
 )
 from src.staging import Staging, get_tiles
@@ -342,6 +347,10 @@ def create_dataset(
         )
     if isinstance(body, DerivedCreate):
         return _create_derived(
+            body, project, my_role, session, identity, _require_tables(tables)
+        )
+    if isinstance(body, WeightsCreate):
+        return _create_weights(
             body, project, my_role, session, identity, _require_tables(tables)
         )
     if not (
@@ -684,7 +693,11 @@ def _create_layer_or_crosswalk(
     }
     if kind == LAYER:
         # GeoParquet-style: what the geometry column holds, for readers.
-        properties |= {"teehr.geometry_encoding": "WKB", "teehr.crs": "EPSG:4326"}
+        properties |= {
+            "teehr.geometry_encoding": "WKB",
+            "teehr.crs": "EPSG:4326",
+            "teehr.geometry_hash_method": GEOMETRY_HASH_METHOD,
+        }
     _create_table(
         tables,
         identity,
@@ -768,6 +781,83 @@ def _create_derived(
     return DatasetOut.model_validate(dataset)
 
 
+def _create_weights(
+    body: WeightsCreate,
+    project: Project,
+    my_role: Role | None,
+    session: Session,
+    identity: Identity,
+    tables: Tables,
+) -> DatasetOut:
+    """A layer's coverage weights on a grid: its columns from teehr-core, its layer,
+    grid and method in its metadata. Empty until a build fills it."""
+    found = _layer(session, project, body.layer)
+    if _exists(session, project, body.name):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Dataset '{body.name}' already exists",
+        )
+    layer = qualify(found.project, project, found.dataset.name)
+    same = _weights(session, project, layer, body.grid_name)
+    if same:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Weights for layer '{layer}' on grid '{body.grid_name}' already "
+            f"exist: '{same[0].name}'",
+        )
+    columns, key = weights_columns()
+    metadata = {
+        "layer": layer,
+        "grid_name": body.grid_name,
+        "weights_method": body.weights_method,
+    }
+    properties = (
+        {"teehr.type": WEIGHTS}
+        | {f"teehr.{k}": str(v) for k, v in metadata.items()}
+        # Its rows' geometry_hash values are the layer's, made this way.
+        | {"teehr.geometry_hash_method": GEOMETRY_HASH_METHOD}
+    )
+    _create_table(
+        tables, identity, project, my_role, body.name, list(columns), key,
+        Layout(sort=WEIGHTS_SORT, properties=properties),
+    )  # fmt: skip
+    dataset = Dataset(
+        project_id=project.id,
+        name=body.name,
+        kind=WEIGHTS,
+        description=body.description,
+        columns=list(columns),
+        key_columns=key,
+        properties=metadata,
+        table_identifier=f"{project.name}.{body.name}",
+        created_by=identity.subject,
+    )
+    _commit_new(session, dataset)
+    session.refresh(dataset)
+    return DatasetOut.model_validate(dataset)
+
+
+def _weights(
+    session: Session,
+    project: Project,
+    layer: str | None = None,
+    grid_name: str | None = None,
+) -> list[Dataset]:
+    """The project's weights datasets, for ``layer`` (as the project refers to it) and
+    ``grid_name`` when given: at most one per layer and grid."""
+    rows = session.scalars(
+        select(Dataset)
+        .where(Dataset.project_id == project.id, Dataset.kind == WEIGHTS)
+        .order_by(Dataset.name)
+    )
+    return [
+        d
+        for d in rows
+        if (layer is None or (d.properties or {}).get("layer") == layer)
+        and (grid_name is None or (d.properties or {}).get("grid_name") == grid_name)
+    ]
+
+
 def _drop_quietly(tables: Tables, identity: Identity, project: Project, name: str):
     try:
         tables.drop_table(identity.token, project.name, name)
@@ -777,12 +867,38 @@ def _drop_quietly(tables: Tables, identity: Identity, project: Project, name: st
 
 @router.get("", operation_id="list_datasets", responses=_errors(401, 404, 503))
 def list_datasets(
-    name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
+    name: ProjectName,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    kind: Annotated[
+        str | None, Query(description="Only datasets of this kind, e.g. weights")
+    ] = None,
+    layer: Annotated[
+        str | None,
+        Query(
+            description="Only weights of this layer (<name> or public.<name>); with "
+            "grid_name, the one weights dataset of a layer on a grid"
+        ),
+    ] = None,
+    grid_name: Annotated[
+        str | None, Query(description="Only weights on this grid")
+    ] = None,
 ) -> list[DatasetOut]:
+    """The project's datasets, by name. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ, metadata=True)
-    rows = session.scalars(
-        select(Dataset).where(Dataset.project_id == project.id).order_by(Dataset.name)
-    )
+    if layer is not None or grid_name is not None:
+        if kind not in (None, WEIGHTS):
+            return []
+        if layer is not None:
+            found = _layer(session, project, layer)
+            layer = qualify(found.project, project, found.dataset.name)
+        rows = _weights(session, project, layer, grid_name)
+    else:
+        query = select(Dataset).where(Dataset.project_id == project.id)
+        if kind is not None:
+            query = query.where(Dataset.kind == kind)
+        rows = list(session.scalars(query.order_by(Dataset.name)))
     return [DatasetOut.model_validate(d) for d in rows]
 
 
@@ -1046,12 +1162,12 @@ def write_dataset(
     tables = _require_tables(tables)
     record = _dataset(session, project, dataset)
     typed = record.kind in TYPED
-    # Typed datasets upsert on their key; one without a key (percentiles) is
-    # written whole (overwrite), which replaces it, so that's asked for by name.
+    # Typed datasets upsert on their key; one without a key (percentiles, weights)
+    # is overwritten, whole or where a filter matches, so that's asked for by name.
     if typed and not record.key_columns and mode != "overwrite":
         raise _unprocessable(
-            f"{record.kind} datasets have no key: write one whole with "
-            "mode=overwrite (it replaces the table)"
+            f"{record.kind} datasets have no key: write with mode=overwrite (it "
+            "replaces the table, or with a filter the rows it matches)"
         )
     mode = mode or ("upsert" if typed else "append")
     if typed and mode == "append":
@@ -1081,7 +1197,7 @@ def write_dataset(
             raise _unprocessable("No rows to write")
         provided = list(data.column_names)
         if record.kind == LAYER:
-            data = prepare_layer(data)
+            data = prepare_layer(data, columns)
         if record.kind == TIMESERIES:
             # A timeseries row is a whole record from its source: leaving a column
             # out would null it (e.g. wipe a qualifier code), so it's refused.

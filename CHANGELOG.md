@@ -1,5 +1,61 @@
 # Changelog
 
+## Unreleased (one reader for gridded repos)
+
+### Summary
+- xpublish-api and the notebook client (`icechunk_access`) read Icechunk repos with teehr-icechunk's reader,
+  `teehr_icechunk.read`, instead of their own copies of the repo contract.
+
+### What Changed
+- `xpublish-api/src/provider.py`, `src/main.py`: repos open with `read.open_repo` (anonymous access to virtual chunk
+  sources) and groups with `read.open_data`; the grid spec, data group, overview levels and written slots come from
+  the reader. Serving tweaks (no dask, no cache, the T axis on `reference_time`) stay here.
+  xpublish-api no longer creates an empty placeholder repo when a listed prefix has none: it only reads repos (its
+  EKS role is read-only), and only ingests write them.
+- `jupyterhub-docker/icechunk_access/icechunk_access.py`: `open_icechunk_repo` and `open_icechunk_dataset` use the
+  reader. `open_icechunk_dataset` still opens with dask (`chunks="auto"`) and keeps only written steps by default.
+- `xpublish-api/pyproject.toml` and `jupyterhub-docker/Dockerfile.jupyter-driver`: install teehr-icechunk (archive
+  pinned by SHA; the driver installs it with teehr) and `icechunk~=2.4.1` (was `~=2.2.2`), the version it requires.
+
+### Why
+- One reader for the platform, notebooks and outside users (teehr-hub #707, alongside Phase 3). A change to the repo
+  contract is now a teehr-icechunk change and a pin bump here.
+
+### Upgrading
+- teehr-icechunk is pinned to teehr-icechunk #25's branch commit; it moves to its main commit before merge.
+- Repos written with icechunk 2.1–2.4 read the same on 2.4. The Spark executor stays on icechunk 2.1 for now.
+
+## Unreleased (gridded v1 domains, weights and geometry hashes)
+
+### Summary
+- New public domain rows for gridded data: periods `three_hours_ending` and `six_hours_ending`, unit `mm/s` (also
+  spelled `mm s-1`, `mm s^-1`) and variable `precipitation_rate`.
+- A `weights` dataset type: a layer's coverage of a grid's cells, for mean areal values. A project has at most one
+  per layer and grid, found with `GET .../datasets?layer=<layer>&grid_name=<grid>`. It has no key: writes overwrite
+  it whole, or some polygons' rows with a `location_key` filter.
+- New layers get a `geometry_hash` column, computed on write.
+
+### What Changed
+- `control-plane/migrations/versions/0027_gridded_domains.py`: seeds the new periods, unit and variable.
+- `control-plane/src/schemas.py`, `src/routes/datasets.py`: register a `weights` dataset with its `layer`,
+  `grid_name` and `weights_method`. Its columns and sort come from teehr-core (`weights_columns()`, `WEIGHTS_SORT`);
+  responses carry the metadata under `weights`. Its table records `teehr.geometry_hash_method`.
+- `control-plane/src/routes/datasets.py`: a second `weights` dataset for the same layer and grid in a project is
+  refused (409). Listing datasets takes `kind`, `layer` and `grid_name` filters.
+- `control-plane/src/refs.py`: a layer can't be deleted while weights refer to it.
+- `control-plane/src/geometry.py`: layer writes use teehr-core's `prepare_layer` (moved there, so notebooks and jobs
+  fill bounds and hashes the same way), which fills `geometry_hash` when the layer has the column. New layer tables
+  record `teehr.geometry_hash_method`.
+
+### Why
+- Gridded v1 integration (teehr-hub #707), Phase 1. The hash lets weights tell which polygons changed since they were
+  built.
+
+### Upgrading
+- Needs teehr-core with `weights_columns`, `WEIGHTS_SORT`, `prepare_layer` and `teehr_core.model.geometry` (pinned
+  to teehr-core #50's branch commit; moves to its main commit before merge).
+- Layers registered before this have no `geometry_hash` column: writes to them work as before.
+
 ## Unreleased (classed tile styles for snow)
 
 ### Summary
