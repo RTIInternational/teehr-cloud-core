@@ -31,14 +31,14 @@ dependencies = [
     # The shared data model, expression allow-list and spec engine (DuckDB: plans
     # and runs evaluations). Pinned to a commit until
     # teehr-core is released (an archive URL: the image has no git).
-    "teehr-core[engine,iceberg] @ https://github.com/RTIInternational/teehr-core/archive/b2b53b03cdd58fb064f396eacc301ce27409e7be.zip",
+    "teehr-core[engine,iceberg] @ https://github.com/RTIInternational/teehr-core/archive/be9b8ef28253e353087234a9ad54d1e93d491491.zip",
 ]
 
 [project.optional-dependencies]
 # Gridded runs (weights): teehr-icechunk reads Icechunk repos and builds coverage
 # weights. Only the gridded job image has it (Dockerfile's GRIDDED, garden.yaml).
 gridded = [
-    "teehr-icechunk[mean-areal] @ https://github.com/RTIInternational/teehr-icechunk/archive/5c03e16b829ebecec55932e584204be8130a2e7a.zip",
+    "teehr-icechunk[mean-areal] @ https://github.com/RTIInternational/teehr-icechunk/archive/e8b13cf4b8fbe50f22fb20455b208ce7adf8d6ba.zip",
 ]
 dev = [
     "ruff>=0.1.0",

@@ -13,11 +13,11 @@ credentials xpublish-api gives the caller, so only repos they may read can be us
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -143,6 +143,11 @@ class MeanArealRunCreate(StrictInput):
         "to whole chunks; a run of several segments spreads them across pods",
     )
 
+    @field_validator("start", "end")
+    @classmethod
+    def _utc(cls, value: datetime) -> datetime:
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+
     @model_validator(mode="after")
     def _window(self) -> "MeanArealRunCreate":
         if self.end < self.start:
@@ -244,7 +249,8 @@ def _weights_task(session: Session, project: Project, body: WeightsRunCreate) ->
     if "geometry_hash" not in {c["name"] for c in layer.columns or []}:
         raise APIError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"'{body.layer}' has no geometry_hash column: reload it to build weights",
+            f"'{body.layer}' was registered before layers had a geometry_hash "
+            "column: register it again (and load its rows) to build weights",
         )
     return body.model_dump(exclude={"kind", "layer"}) | {
         "layer": {

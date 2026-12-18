@@ -8,6 +8,7 @@ import types
 
 import pandas as pd
 import pytest
+from pydantic import ValidationError
 
 from src.config import get_settings
 from src.jobs import mean_areal as mean_areal_job
@@ -15,6 +16,7 @@ from src.jobs import weights as weights_job
 from src.jobs.grant import GrantClient, LoadFailed
 from src.jobs.writes import report
 from src.main import app
+from src.routes.gridded_runs import MeanArealRunCreate
 from tests.test_datasets import ALICE
 from tests.test_datasets import tables as tables  # noqa: F401  (fixture)
 from tests.test_ingest import ALICE_NOW, grant_of
@@ -134,6 +136,16 @@ def test_grid_name_must_match_the_repo():
         weights_job._grid_name(None, None)
 
 
+def test_a_window_without_a_zone_is_utc():
+    body = {**MEAN_AREAL, "kind": "mean_areal"}
+    run = MeanArealRunCreate(**body | {"start": "2026-12-01T00:00:00Z",
+                                       "end": "2026-12-02T00:00:00"})  # fmt: skip
+    assert run.end.tzinfo is not None and run.end > run.start
+    with pytest.raises(ValidationError, match="end is before start"):
+        MeanArealRunCreate(**body | {"start": "2026-12-02T00:00:00",
+                                     "end": "2026-12-01T00:00:00Z"})  # fmt: skip
+
+
 def weights_dataset(client, name="hawaii_grid_basins_weights", grid_name="hawaii_grid"):
     resp = create(client, {
         "type": "weights", "name": name, "layer": "basins", "grid_name": grid_name,
@@ -165,7 +177,7 @@ def test_mean_areal_run_uses_its_layers_weights(client, tables, gridded):  # noq
 
     job = job_of(client, kube)
     spec = job.task()["mean_areal"]
-    assert spec["dataset"] == "basin_rain" and spec["start"] == "2026-12-01T00:00:00"
+    assert spec["dataset"] == "basin_rain" and spec["start"] == "2026-12-01T00:00:00Z"
     assert spec["weights"] == [{
         "project": "flood", "name": "hawaii_grid_basins_weights",
         "ref": "hawaii_grid_basins_weights", "layer": "basins",

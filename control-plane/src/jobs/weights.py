@@ -48,6 +48,8 @@ def build_weights(client: GrantClient, task: dict) -> dict:
     y_dim, x_dim = grid.attrs["spatial:dimensions"]
     log.info("grid %s from %s at %s (%s)", grid_name, spec["repo"],
              session.snapshot_id, variable)  # fmt: skip
+    # Before the coverage is computed, so a dataset it can't use fails the run early.
+    name = _dataset(client, project, layer["ref"], grid_name, spec)
 
     wh = runs.open_warehouse(client, task)
     try:
@@ -62,7 +64,6 @@ def build_weights(client: GrantClient, task: dict) -> dict:
             grid[variable], polygons, x_dim=x_dim, y_dim=y_dim,
             min_coverage=spec["min_coverage"],
         )  # fmt: skip
-        name = _dataset(client, project, layer["ref"], grid_name, spec)
         writer = WeightsDatasets(
             wh.catalog, project, {(grid_name, layer["ref"]): name},
             producer=f"job:{task['job']}", layer_snapshot=layer_snapshot,
