@@ -8,7 +8,6 @@ runs write ``results_<slug>_v<version>`` (warehouse data model, "Evaluation
 outputs"). Runs come next.
 """
 
-import contextlib
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -26,11 +25,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from src.access import project_roles
 from src.dashboards import dashboards_using
 from src.delegation import (
     Delegation,
-    DelegationError,
     Sealer,
     get_delegation,
     get_sealer,
@@ -38,9 +35,8 @@ from src.delegation import (
 from src.errors import APIError, problem
 from src.evaluations import SpecProblems, plan, spec_hash
 from src.incremental import decide
-from src.jobs import JobRefused, start_job
 from src.jobs.run import keeps_state
-from src.kube import Kube, KubeError, get_kube
+from src.kube import Kube, get_kube
 from src.models import (
     Dataset,
     Evaluation,
@@ -50,6 +46,7 @@ from src.models import (
     Role,
     Run,
 )
+from src.routes.jobs import commit_with_job, require_token_role, start_caller_job, sync
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
@@ -58,7 +55,7 @@ from src.routes.projects import (
     _authorize,
     _errors,
 )
-from src.routes.runs import PlanOut, RunOut, run_out, sync
+from src.routes.runs import PlanOut, RunOut, run_out
 from src.schemas import SpecJson
 from src.tables import TableError, TableForbidden, TableMissing, Tables, get_tables
 
@@ -518,19 +515,7 @@ def start_run(
     one at a time (409 while it has a run queued or running: its runs write the
     same tables). Needs the write role."""
     project, my_role = _authorize(session, name, identity, settings, Role.WRITE)
-    if (
-        my_role is not None
-        and not identity.has_any_role(settings.admin_roles)
-        and project_roles(project.name)[my_role] not in identity.roles
-    ):
-        # The job acts with this token's roles (token exchange can't add any).
-        raise APIError(
-            status.HTTP_403_FORBIDDEN,
-            f"Your access token doesn't carry your {my_role.value} role in "
-            f"'{project.name}', so the run would go without it. Get a new token "
-            "and retry.",
-            code="token_refresh_required",
-        )
+    require_token_role(project, my_role, identity, settings, "run")
     if kube is None or delegation is None or sealer is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Runs (jobs) aren't configured"
@@ -569,27 +554,9 @@ def start_run(
         session, project, version, planned.spec, planned.manifest,
         keeps_state=keeps_state(planned.spec), full=bool(body and body.full),
     )  # fmt: skip
-    try:
-        job = start_job(
-            session, settings, kube, delegation, sealer,
-            kind="run", project=project,
-            caller=identity.subject, caller_token=identity.token,
-            caller_session=identity.session_id,
-        )  # fmt: skip
-    except JobRefused as exc:
-        session.rollback()
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
-    except DelegationError as exc:
-        session.rollback()
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY,
-            detail="Couldn't get a token for the job to act as you; sign in again and retry",
-        ) from exc
-    except KubeError as exc:
-        session.rollback()
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Couldn't start the run's job"
-        ) from exc
+    job = start_caller_job(
+        session, settings, kube, delegation, sealer, identity, project, "run", "run"
+    )
     run = Run(
         project_id=project.id,
         evaluation_version_id=version.id,
@@ -608,13 +575,7 @@ def start_run(
         },
     )
     session.add(run)
-    try:
-        session.commit()
-    except Exception:
-        session.rollback()
-        with contextlib.suppress(KubeError):
-            kube.delete_job(job.k8s_name)
-        raise
+    commit_with_job(session, kube, job)
     session.refresh(run)
     return run_out(run)
 

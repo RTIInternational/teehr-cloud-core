@@ -21,22 +21,22 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src import job_logs
-from src.access import project_roles
 from src.dataset_types import TIMESERIES
-from src.delegation import (
-    Delegation,
-    DelegationError,
-    Sealer,
-    get_delegation,
-    get_sealer,
-)
+from src.delegation import Delegation, Sealer, get_delegation, get_sealer
 from src.errors import APIError
-from src.jobs import ACTIVE, JobRefused, cancel, reconcile, start_job
-from src.kube import Kube, KubeError, get_kube
-from src.models import Dataset, GriddedRun, Job, Project, Role
+from src.kube import Kube, get_kube
+from src.models import Dataset, GriddedRun, Project, Role
 from src.refs import qualify
 from src.routes.datasets import _authorize_dataset_op, _layer, _weights
+from src.routes.jobs import (
+    commit_with_job,
+    find_run,
+    latest_runs,
+    require_token_role,
+    run_logs,
+    start_caller_job,
+    stop_run,
+)
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
@@ -56,7 +56,6 @@ router = APIRouter(prefix="/v1/projects/{name}/gridded-runs", tags=["gridded run
 
 KubeDep = Annotated[Kube | None, Depends(get_kube)]
 REPO_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,199}$"
-ACTIVE_STATUS = tuple(s.value for s in ACTIVE)
 
 
 class WeightsRunCreate(StrictInput):
@@ -184,25 +183,6 @@ def _out(run: GriddedRun) -> GriddedRunOut:
     return out
 
 
-def _sync(session: Session, kube: Kube | None, run: GriddedRun) -> None:
-    """Bring a run up to date with its job (fail it if its pod died unreported)."""
-    job = session.get(Job, run.job_id) if run.job_id else None
-    if job is None:
-        return
-    if reconcile(kube, job) or run.status != job.status.value:
-        run.status, run.error = job.status.value, job.error or run.error
-        run.started_at = run.started_at or job.started_at
-        run.finished_at = job.finished_at
-        session.commit()
-
-
-def _get(session: Session, project_id: uuid.UUID, run_id: uuid.UUID) -> GriddedRun:
-    run = session.get(GriddedRun, run_id)
-    if run is None or run.project_id != project_id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Gridded run not found")
-    return run
-
-
 @router.post(
     "",
     operation_id="start_gridded_run",
@@ -226,19 +206,7 @@ def start_gridded_run(
     project, my_role = _authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
-    if (
-        my_role is not None
-        and not identity.has_any_role(settings.admin_roles)
-        and project_roles(project.name)[my_role] not in identity.roles
-    ):
-        # The job acts with this token's roles (token exchange can't add any).
-        raise APIError(
-            status.HTTP_403_FORBIDDEN,
-            f"Your access token doesn't carry your {my_role.value} role in "
-            f"'{project.name}', so the run would go without it. Get a new token "
-            "and retry.",
-            code="token_refresh_required",
-        )
+    require_token_role(project, my_role, identity, settings, "run")
     if (
         kube is None
         or delegation is None
@@ -253,27 +221,9 @@ def start_gridded_run(
         task = _weights_task(session, project, body)
     else:
         task = _mean_areal_task(session, project, body)
-    try:
-        job = start_job(
-            session, settings, kube, delegation, sealer,
-            kind=body.kind, project=project,
-            caller=identity.subject, caller_token=identity.token,
-            caller_session=identity.session_id,
-        )  # fmt: skip
-    except JobRefused as exc:
-        session.rollback()
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
-    except DelegationError as exc:
-        session.rollback()
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY,
-            detail="Couldn't get a token for the job to act as you; sign in again and retry",
-        ) from exc
-    except KubeError as exc:
-        session.rollback()
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Couldn't start the run's job"
-        ) from exc
+    job = start_caller_job(
+        session, settings, kube, delegation, sealer, identity, project, body.kind, "run"
+    )
     run = GriddedRun(
         project_id=project.id,
         job_id=job.id,
@@ -283,7 +233,7 @@ def start_gridded_run(
         created_by=identity.subject,
     )
     session.add(run)
-    session.commit()
+    commit_with_job(session, kube, job)
     session.refresh(run)
     return _out(run)
 
@@ -376,15 +326,7 @@ def list_gridded_runs(
 ) -> list[GriddedRunOut]:
     """The project's gridded runs, newest first. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    query = select(GriddedRun).where(GriddedRun.project_id == project.id)
-    if before is not None:
-        query = query.where(GriddedRun.created_at < before)
-    runs = session.scalars(
-        query.order_by(GriddedRun.created_at.desc()).limit(limit)
-    ).all()
-    for run in runs:
-        if run.status in ACTIVE_STATUS:  # finished runs don't change
-            _sync(session, kube, run)
+    runs = latest_runs(session, kube, GriddedRun, project, before, limit)
     return [_out(r) for r in runs]
 
 
@@ -405,9 +347,7 @@ def get_gridded_run(
     """A gridded run's status and, once it has succeeded, what it wrote. Needs the
     read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = _get(session, project.id, run_id)
-    _sync(session, kube, run)
-    return _out(run)
+    return _out(find_run(session, kube, GriddedRun, project, run_id))
 
 
 @router.get(
@@ -431,10 +371,8 @@ def read_gridded_run_logs(
     """A gridded run's log, oldest first. Poll with ``after`` (the last line's ``id``)
     until ``ended``. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = _get(session, project.id, run_id)
-    _sync(session, kube, run)
-    lines = job_logs.read(session, run.job_id, after, limit) if run.job_id else []
-    return LogsOut(lines=lines, ended=run.status not in ACTIVE_STATUS)
+    run = find_run(session, kube, GriddedRun, project, run_id)
+    return run_logs(session, run, after, limit)
 
 
 @router.post(
@@ -454,25 +392,6 @@ def cancel_gridded_run(
     """Stop a gridded run that's queued or running; what it would have written isn't
     (a run commits once, at its end). Needs the write role."""
     project, _ = _authorize(session, name, identity, settings, Role.WRITE)
-    run = _get(session, project.id, run_id)
-    _sync(session, kube, run)
-    job = session.get(Job, run.job_id) if run.job_id else None
-    if job is None or job.status not in ACTIVE:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail=f"Run is {run.status}, not going"
-        )
-    if kube is None:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Gridded runs aren't configured; can't stop the job",
-        )
-    try:
-        cancel(kube, job)
-    except KubeError as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Couldn't stop the job"
-        ) from exc
-    run.status, run.finished_at = job.status.value, job.finished_at
-    session.commit()
-    session.refresh(run)
+    run = find_run(session, kube, GriddedRun, project, run_id)
+    stop_run(session, kube, run)
     return _out(run)

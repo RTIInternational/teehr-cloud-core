@@ -17,25 +17,22 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 from teehr_core.metrics.units import result_factors
 from teehr_core.model.units import Conversion
 from teehr_core.spec import load_spec
 
-from src import job_logs
 from src.auth import Identity
 from src.config import Settings
 from src.errors import problem
 from src.evaluations import SpecProblems, plan
 from src.formats import ARROW_STREAM, PARQUET
 from src.geometry import GEOJSON
-from src.jobs import ACTIVE as ACTIVE_JOBS
-from src.jobs import cancel, reconcile
-from src.kube import Kube, KubeError, get_kube
-from src.models import EvaluationVersion, Job, JobStatus, Project, Role, Run
+from src.kube import Kube, get_kube
+from src.models import EvaluationVersion, JobStatus, Project, Role, Run
 from src.places import placer
 from src.routes.datasets import TablesDep, _distinct, _read_dataset, _require_tables
+from src.routes.jobs import find_run, latest_runs, run_logs, stop_run
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
@@ -170,18 +167,6 @@ def run_out(run: Run) -> RunOut:
     )  # fmt: skip
 
 
-def sync(session: Session, kube: Kube | None, run: Run) -> None:
-    """Bring a run up to date with its job (fail it if its pod died unreported)."""
-    job = session.get(Job, run.job_id) if run.job_id else None
-    if job is None:
-        return
-    if reconcile(kube, job) or run.status != job.status.value:
-        run.status, run.error = job.status.value, job.error or run.error
-        run.started_at = run.started_at or job.started_at
-        run.finished_at = job.finished_at
-        session.commit()
-
-
 @router.get(
     "",
     operation_id="list_project_runs",
@@ -209,15 +194,8 @@ def list_project_runs(
 ):
     """The project's runs of every evaluation, newest first. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    query = select(Run).where(Run.project_id == project.id)
-    if status_:
-        query = query.where(Run.status.in_([s.value for s in status_]))
-    if before is not None:
-        query = query.where(Run.created_at < before)
-    runs = session.scalars(query.order_by(Run.created_at.desc()).limit(limit)).all()
-    for run in runs:
-        if run.status in ACTIVE_JOBS:  # finished runs don't change
-            sync(session, kube, run)
+    where = [Run.status.in_([s.value for s in status_])] if status_ else []
+    runs = latest_runs(session, kube, Run, project, before, limit, *where)
     return [run_out(r) for r in runs]
 
 
@@ -238,11 +216,7 @@ def get_run(
     """A run's status and, once it has succeeded, where its results are. Needs the
     read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = session.get(Run, run_id)
-    if run is None or run.project_id != project.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Run not found")
-    sync(session, kube, run)
-    return run_out(run)
+    return run_out(find_run(session, kube, Run, project, run_id))
 
 
 @router.get(
@@ -339,10 +313,7 @@ def _succeeded(
 ) -> tuple[Project, Run, str]:
     """A succeeded run the caller may read, and its results dataset (409 before)."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = session.get(Run, run_id)
-    if run is None or run.project_id != project.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Run not found")
-    sync(session, kube, run)
+    run = find_run(session, kube, Run, project, run_id)
     dataset = (run.task or {}).get("results_dataset")
     if run.status != "succeeded" or not dataset:
         raise HTTPException(
@@ -424,12 +395,9 @@ def read_run_logs(
     oldest first. Poll with ``after`` (the last line's ``id``) to follow it until
     ``ended``. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = session.get(Run, run_id)
-    if run is None or run.project_id != project.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Run not found")
-    sync(session, kube, run)
-    lines = job_logs.read(session, run.job_id, after, limit) if run.job_id else []
-    return LogsOut(lines=lines, ended=run.status not in ("queued", "running"))
+    return run_logs(
+        session, find_run(session, kube, Run, project, run_id), after, limit
+    )
 
 
 @router.post(
@@ -449,27 +417,6 @@ def cancel_run(
     """Stop a run that's queued or running. Its tables keep what an earlier run
     wrote (a run replaces them only as it finishes). Needs the write role."""
     project, _ = _authorize(session, name, identity, settings, Role.WRITE)
-    run = session.get(Run, run_id)
-    if run is None or run.project_id != project.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Run not found")
-    sync(session, kube, run)
-    job = session.get(Job, run.job_id) if run.job_id else None
-    if job is None or job.status not in ACTIVE_JOBS:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail=f"Run is {run.status}, not going"
-        )
-    if kube is None:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Runs (jobs) aren't configured; can't stop the job",
-        )
-    try:
-        cancel(kube, job)
-    except KubeError as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Couldn't stop the job"
-        ) from exc
-    run.status, run.finished_at = job.status.value, job.finished_at
-    session.commit()
-    session.refresh(run)
+    run = find_run(session, kube, Run, project, run_id)
+    stop_run(session, kube, run)
     return run_out(run)

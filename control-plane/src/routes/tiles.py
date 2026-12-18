@@ -25,18 +25,16 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
-from src.access import project_roles
 from src.dataset_types import LAYER
 from src.delegation import (
     Delegation,
-    DelegationError,
     Sealer,
     get_delegation,
     get_sealer,
 )
 from src.errors import APIError
-from src.jobs import JobRefused, reconcile, start_job
-from src.kube import Kube, KubeError, get_kube
+from src.jobs import reconcile
+from src.kube import Kube, get_kube
 from src.models import Dataset, Job, JobStatus, LayerTiles, Project, Role
 from src.routes.datasets import (
     DatasetName,
@@ -46,6 +44,7 @@ from src.routes.datasets import (
     _dataset,
     _require_tables,
 )
+from src.routes.jobs import commit_with_job, require_token_role, start_caller_job
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
@@ -133,19 +132,7 @@ def build_layer_tiles(
     project, my_role = _authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
-    if (
-        my_role is not None
-        and not identity.has_any_role(settings.admin_roles)
-        and project_roles(project.name)[my_role] not in identity.roles
-    ):
-        # The job acts with this token's roles (token exchange can't add any).
-        raise APIError(
-            status.HTTP_403_FORBIDDEN,
-            f"Your access token doesn't carry your {my_role.value} role in "
-            f"'{project.name}', so the build would go without it. Get a new token "
-            "and retry.",
-            code="token_refresh_required",
-        )
+    require_token_role(project, my_role, identity, settings, "build")
     if store is None or kube is None or delegation is None or sealer is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Tiles aren't configured"
@@ -170,27 +157,9 @@ def build_layer_tiles(
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail=f"'{record.name}' has no rows to tile yet"
         )
-    try:
-        job = start_job(
-            session, settings, kube, delegation, sealer,
-            kind="tiles", project=project,
-            caller=identity.subject, caller_token=identity.token,
-            caller_session=identity.session_id,
-        )  # fmt: skip
-    except JobRefused as exc:
-        session.rollback()
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
-    except DelegationError as exc:
-        session.rollback()
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY,
-            detail="Couldn't get a token for the job to act as you; sign in again and retry",
-        ) from exc
-    except KubeError as exc:
-        session.rollback()
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Couldn't start the build's job"
-        ) from exc
+    job = start_caller_job(
+        session, settings, kube, delegation, sealer, identity, project, "tiles", "build"
+    )
     build_id = uuid.uuid4()
     build = LayerTiles(
         id=build_id,
@@ -201,7 +170,7 @@ def build_layer_tiles(
         created_by=identity.subject,
     )
     session.add(build)
-    session.commit()
+    commit_with_job(session, kube, job)
     session.refresh(build)
     response.status_code = status.HTTP_202_ACCEPTED
     return _out(build, snapshot)
