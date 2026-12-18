@@ -130,3 +130,6 @@ kubectl taint nodes kind-worker3 teehr-hub_dedicated=worker:NoSchedule
 # Setup ingress with Contour
 kubectl apply -f https://projectcontour.io/quickstart/contour.yaml
 kubectl patch daemonsets -n projectcontour envoy -p '{"spec":{"template":{"spec":{"nodeSelector":{"ingress-ready":"true"},"tolerations":[{"key":"node-role.kubernetes.io/control-plane","operator":"Equal","effect":"NoSchedule"},{"key":"node-role.kubernetes.io/master","operator":"Equal","effect":"NoSchedule"}]}}}}'
+
+# Enforce NetworkPolicies (kindnet doesn't; EKS does), so policies are tested locally.
+kubectl apply -f "${PROJECT_ROOT}/kind/network-policies.yaml"
