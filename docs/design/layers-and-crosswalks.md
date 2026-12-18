@@ -32,7 +32,8 @@ gets checked.
 - **`geometry_hash`** changes only when the geometry does, so anything built from a layer (e.g.
   `weights`) can tell which polygons changed since. teehr-core's `geometry_hash` computes it
   (coordinates rounded to 1e-7 degrees, normalized, then hashed); the table property
-  `teehr.geometry_hash_method` records the recipe's version.
+  `teehr.geometry_hash_method` records the recipe's version. Every layer writer (the API, jobs,
+  notebooks) fills it and the bounds with teehr-core's `prepare_layer`.
 - **Writes upsert on `location_key`**, like timeseries on their key.
 
 ### Checks on write

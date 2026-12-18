@@ -55,6 +55,7 @@ from src.dataset_types import (
     TIMESERIES,
     TYPED,
     WEIGHTS,
+    WEIGHTS_SORT,
     crosswalk_columns,
     derived_columns,
     inventory_columns,
@@ -788,8 +789,8 @@ def _create_weights(
     identity: Identity,
     tables: Tables,
 ) -> DatasetOut:
-    """A layer's coverage weights on a grid: its columns from teehr-core, its layer
-    and grid in its metadata. Empty until a build fills it."""
+    """A layer's coverage weights on a grid: its columns from teehr-core, its layer,
+    grid and method in its metadata. Empty until a build fills it."""
     found = _layer(session, project, body.layer)
     if _exists(session, project, body.name):
         raise HTTPException(
@@ -805,13 +806,20 @@ def _create_weights(
             f"exist: '{same[0].name}'",
         )
     columns, key = weights_columns()
-    metadata = {"layer": layer, "grid_name": body.grid_name}
-    properties = {"teehr.type": WEIGHTS} | {
-        f"teehr.{k}": str(v) for k, v in metadata.items()
+    metadata = {
+        "layer": layer,
+        "grid_name": body.grid_name,
+        "weights_method": body.weights_method,
     }
+    properties = (
+        {"teehr.type": WEIGHTS}
+        | {f"teehr.{k}": str(v) for k, v in metadata.items()}
+        # Its rows' geometry_hash values are the layer's, made this way.
+        | {"teehr.geometry_hash_method": GEOMETRY_HASH_METHOD}
+    )
     _create_table(
         tables, identity, project, my_role, body.name, list(columns), key,
-        Layout(sort=tuple(key), properties=properties),
+        Layout(sort=WEIGHTS_SORT, properties=properties),
     )  # fmt: skip
     dataset = Dataset(
         project_id=project.id,
@@ -1154,12 +1162,12 @@ def write_dataset(
     tables = _require_tables(tables)
     record = _dataset(session, project, dataset)
     typed = record.kind in TYPED
-    # Typed datasets upsert on their key; one without a key (percentiles) is
-    # written whole (overwrite), which replaces it, so that's asked for by name.
+    # Typed datasets upsert on their key; one without a key (percentiles, weights)
+    # is overwritten, whole or where a filter matches, so that's asked for by name.
     if typed and not record.key_columns and mode != "overwrite":
         raise _unprocessable(
-            f"{record.kind} datasets have no key: write one whole with "
-            "mode=overwrite (it replaces the table)"
+            f"{record.kind} datasets have no key: write with mode=overwrite (it "
+            "replaces the table, or with a filter the rows it matches)"
         )
     mode = mode or ("upsert" if typed else "append")
     if typed and mode == "append":

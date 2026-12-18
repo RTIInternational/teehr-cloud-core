@@ -8,6 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import shapely
+from teehr_core.model.geometry import GEOMETRY_HASH_METHOD
 
 from src.tables import ReadResult
 from tests.test_datasets import ALICE, ROOT
@@ -363,33 +364,39 @@ def test_deleting_what_others_refer_to_is_refused(client, tables):  # noqa: F811
 
 def test_register_weights(client, tables):  # noqa: F811
     layer(client, name="basins")
-    resp = create(client, {"type": "weights", "name": "basins_nwm",
+    resp = create(client, {"type": "weights", "weights_method": "exactextract_coverage", "name": "basins_nwm",
                            "layer": "basins", "grid_name": "nwm30_conus_forcing"})  # fmt: skip
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["kind"] == "weights"
-    assert body["weights"] == {"layer": "basins", "grid_name": "nwm30_conus_forcing"}
-    assert body["key_columns"] == ["location_key", "row", "col"]
+    assert body["weights"] == {"layer": "basins", "grid_name": "nwm30_conus_forcing",
+                               "weights_method": "exactextract_coverage"}  # fmt: skip
+    assert body["key_columns"] == []
     assert [c["name"] for c in body["columns"]] == [
-        "location_key", "row", "col", "fraction_covered", "geometry_hash",
+        "location_key", "grid_row", "grid_col", "fraction_covered", "geometry_hash",
     ]  # fmt: skip
     _, layout = tables.layouts["basins_nwm"]
-    assert layout.sort == ("location_key", "row", "col")
+    assert layout.sort == ("location_key", "grid_row", "grid_col")
     assert layout.properties["teehr.layer"] == "basins"
-    rows = [{"location_key": "b1", "row": 3, "col": 4, "fraction_covered": 0.25}]
-    assert write(client, "basins_nwm", rows).status_code == 201
+    assert layout.properties["teehr.weights_method"] == "exactextract_coverage"
+    assert layout.properties["teehr.geometry_hash_method"] == GEOMETRY_HASH_METHOD
+    rows = [{"location_key": "b1", "grid_row": 3, "grid_col": 4, "fraction_covered": 0.25}]
+    # No key, so no upsert: rows are replaced whole, or some polygons' rows by filter.
+    assert write(client, "basins_nwm", rows).status_code == 422
+    resp = write(client, "basins_nwm", rows, mode="overwrite", filter="location_key IN ('b1')")
+    assert resp.status_code == 201, resp.text
 
 
 def test_weights_must_name_a_layer(client, tables):  # noqa: F811
     timeseries(client, "obs")
-    resp = create(client, {"type": "weights", "name": "w", "layer": "obs",
+    resp = create(client, {"type": "weights", "weights_method": "exactextract_coverage", "name": "w", "layer": "obs",
                            "grid_name": "g"})  # fmt: skip
     assert resp.status_code == 422
 
 
 def test_one_weights_dataset_per_layer_and_grid(client, tables):  # noqa: F811
     layer(client, name="basins")
-    weights = {"type": "weights", "layer": "basins", "grid_name": "nwm_conus"}
+    weights = {"type": "weights", "weights_method": "exactextract_coverage", "layer": "basins", "grid_name": "nwm_conus"}
     assert create(client, {**weights, "name": "w1"}).status_code == 201
     resp = create(client, {**weights, "name": "w2"})
     assert resp.status_code == 409 and "'w1'" in resp.text
@@ -401,7 +408,7 @@ def test_find_weights_by_layer_and_grid(client, tables):  # noqa: F811
     layer(client, name="gages")
     for name, lyr, grid in (("b_nwm", "basins", "nwm_conus"), ("b_aorc", "basins", "aorc"),
                             ("g_nwm", "gages", "nwm_conus")):  # fmt: skip
-        create(client, {"type": "weights", "name": name, "layer": lyr, "grid_name": grid})
+        create(client, {"type": "weights", "weights_method": "exactextract_coverage", "name": name, "layer": lyr, "grid_name": grid})
 
     def names(**params):
         resp = client.get(DATASETS, params=params, headers=ALICE)
@@ -421,7 +428,7 @@ def test_find_weights_by_layer_and_grid(client, tables):  # noqa: F811
 
 def test_a_layer_with_weights_cant_be_deleted(client, tables):  # noqa: F811
     layer(client, name="basins")
-    create(client, {"type": "weights", "name": "w", "layer": "basins",
+    create(client, {"type": "weights", "weights_method": "exactextract_coverage", "name": "w", "layer": "basins",
                     "grid_name": "g"})  # fmt: skip
     resp = client.delete(f"{DATASETS}/basins", headers=ALICE)
     assert resp.status_code == 409 and "flood.w" in resp.text
@@ -451,7 +458,7 @@ def test_public_layers_are_referred_to_as_public_name(client, public):
                            "location_layer": "usgs_gages"})  # fmt: skip
     assert resp.status_code == 422
     # Weights of public's layer are found by the name the project uses for it.
-    create(client, {"type": "weights", "name": "gages_nwm", "layer": "public.usgs_gages",
+    create(client, {"type": "weights", "weights_method": "exactextract_coverage", "name": "gages_nwm", "layer": "public.usgs_gages",
                     "grid_name": "nwm_conus"})  # fmt: skip
     found = client.get(DATASETS, params={"layer": "public.usgs_gages"}, headers=ALICE)
     assert [d["name"] for d in found.json()] == ["gages_nwm"]

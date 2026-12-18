@@ -407,7 +407,8 @@ class DerivedCreate(StrictInput):
 class WeightsCreate(StrictInput):
     """A `weights` dataset: a layer's coverage weights on a grid, one row per polygon
     and grid cell it covers (`fraction_covered`, 0 to 1), for mean areal values. One
-    per (grid, layer); a build fills it, or replaces it whole, in one commit."""
+    per (grid, layer); a build fills it, or replaces it whole or some polygons' rows
+    (mode=overwrite with a location_key filter), in one commit."""
 
     type: Literal["weights"]
     name: str = Field(
@@ -421,6 +422,11 @@ class WeightsCreate(StrictInput):
     grid_name: str = Field(
         pattern=PROJECT_NAME_PATTERN,
         description="The grid its rows and columns index (e.g. `nwm30_conus_forcing`)",
+    )
+    weights_method: str = Field(
+        pattern=PROJECT_NAME_PATTERN,
+        description="How the weights are computed (e.g. `exactextract_coverage`); "
+        "another method means new weights",
     )
 
 
@@ -539,6 +545,7 @@ class WeightsOut(BaseModel):
 
     layer: str = Field(description="The layer whose polygons it weights")
     grid_name: str = Field(description="The grid its rows and columns index")
+    weights_method: str = Field(description="How the weights are computed")
 
 
 class DatasetUpdate(StrictInput):

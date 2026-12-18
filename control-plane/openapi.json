@@ -6976,7 +6976,7 @@
       },
       "WeightsCreate": {
         "additionalProperties": false,
-        "description": "A `weights` dataset: a layer's coverage weights on a grid, one row per polygon\nand grid cell it covers (`fraction_covered`, 0 to 1), for mean areal values. One\nper (grid, layer); a build fills it, or replaces it whole, in one commit.",
+        "description": "A `weights` dataset: a layer's coverage weights on a grid, one row per polygon\nand grid cell it covers (`fraction_covered`, 0 to 1), for mean areal values. One\nper (grid, layer); a build fills it, or replaces it whole or some polygons' rows\n(mode=overwrite with a location_key filter), in one commit.",
         "properties": {
           "description": {
             "anyOf": [
@@ -7012,13 +7012,20 @@
             "const": "weights",
             "title": "Type",
             "type": "string"
+          },
+          "weights_method": {
+            "description": "How the weights are computed (e.g. `exactextract_coverage`); another method means new weights",
+            "pattern": "^[a-z][a-z0-9_]{0,59}$",
+            "title": "Weights Method",
+            "type": "string"
           }
         },
         "required": [
           "type",
           "name",
           "layer",
-          "grid_name"
+          "grid_name",
+          "weights_method"
         ],
         "title": "WeightsCreate",
         "type": "object"
@@ -7035,11 +7042,17 @@
             "description": "The layer whose polygons it weights",
             "title": "Layer",
             "type": "string"
+          },
+          "weights_method": {
+            "description": "How the weights are computed",
+            "title": "Weights Method",
+            "type": "string"
           }
         },
         "required": [
           "layer",
-          "grid_name"
+          "grid_name",
+          "weights_method"
         ],
         "title": "WeightsOut",
         "type": "object"

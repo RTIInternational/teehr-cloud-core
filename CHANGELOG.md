@@ -3,29 +3,32 @@
 ## Unreleased (gridded v1 domains, weights and geometry hashes)
 
 ### Summary
-- New public domain rows for gridded data: periods `three_hours_ending` and `six_hours_ending`, unit `mm/s` and
-  variable `precipitation_rate`.
+- New public domain rows for gridded data: periods `three_hours_ending` and `six_hours_ending`, unit `mm/s` (also
+  spelled `mm s-1`, `mm s^-1`) and variable `precipitation_rate`.
 - A `weights` dataset type: a layer's coverage of a grid's cells, for mean areal values. A project has at most one
-  per layer and grid, found with `GET .../datasets?layer=<layer>&grid_name=<grid>`.
+  per layer and grid, found with `GET .../datasets?layer=<layer>&grid_name=<grid>`. It has no key: writes overwrite
+  it whole, or some polygons' rows with a `location_key` filter.
 - New layers get a `geometry_hash` column, computed on write.
 
 ### What Changed
 - `control-plane/migrations/versions/0027_gridded_domains.py`: seeds the new periods, unit and variable.
-- `control-plane/src/schemas.py`, `src/routes/datasets.py`: register a `weights` dataset with its `layer` and
-  `grid_name`. Its columns come from teehr-core's `weights_columns()`; responses carry them under `weights`.
+- `control-plane/src/schemas.py`, `src/routes/datasets.py`: register a `weights` dataset with its `layer`,
+  `grid_name` and `weights_method`. Its columns and sort come from teehr-core (`weights_columns()`, `WEIGHTS_SORT`);
+  responses carry the metadata under `weights`. Its table records `teehr.geometry_hash_method`.
 - `control-plane/src/routes/datasets.py`: a second `weights` dataset for the same layer and grid in a project is
   refused (409). Listing datasets takes `kind`, `layer` and `grid_name` filters.
 - `control-plane/src/refs.py`: a layer can't be deleted while weights refer to it.
-- `control-plane/src/geometry.py`: layer writes fill `geometry_hash` with teehr-core's `geometry_hash` when the layer
-  has the column. New layer tables record `teehr.geometry_hash_method`.
+- `control-plane/src/geometry.py`: layer writes use teehr-core's `prepare_layer` (moved there, so notebooks and jobs
+  fill bounds and hashes the same way), which fills `geometry_hash` when the layer has the column. New layer tables
+  record `teehr.geometry_hash_method`.
 
 ### Why
 - Gridded v1 integration (teehr-hub #707), Phase 1. The hash lets weights tell which polygons changed since they were
   built.
 
 ### Upgrading
-- Needs teehr-core with `weights_columns` and `teehr_core.model.geometry` (pinned to teehr-core #50's branch
-  commit; moves to its main commit before merge).
+- Needs teehr-core with `weights_columns`, `WEIGHTS_SORT`, `prepare_layer` and `teehr_core.model.geometry` (pinned
+  to teehr-core #50's branch commit; moves to its main commit before merge).
 - Layers registered before this have no `geometry_hash` column: writes to them work as before.
 
 ## Unreleased (classed tile styles for snow)

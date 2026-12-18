@@ -38,7 +38,7 @@ wherever no ratified TEEHR ADR decides otherwise (ADR-0011); the differences are
 | `timeseries` | observed, simulated or forecast values | `series_key`, [`reference_time`], `value_time`, [`member`], [`quantile`] |
 | `layer` | locations: geometry + attributes | `location_key` |
 | `crosswalk` | links between two datasets' series | `left_key`, `right_key` |
-| `weights` | a layer's coverage of a grid's cells (`fraction_covered`), for mean areal values; at most one per layer and grid in a project | `location_key`, `row`, `col` |
+| `weights` | a layer's coverage of a grid's cells (`grid_row`, `grid_col`, `fraction_covered`), for mean areal values; at most one per layer and grid in a project; its method in `weights_method` | none: replaced whole, or some polygons' rows (overwrite filtered on `location_key`); sorted by `location_key`, `grid_row`, `grid_col` |
 
 Each `timeseries` dataset has a companion **series table** (its series catalog), not a dataset type
 of its own.

@@ -23,7 +23,15 @@ depends_on = None
 
 # symbol, dimension, to_si, offset, description, aliases, label
 UNITS = [
-    ("mm/s", "length_rate", 0.001, 0.0, "millimeters per second", ["mm s-1"], "mm/s"),
+    (
+        "mm/s",
+        "length_rate",
+        0.001,
+        0.0,
+        "millimeters per second",
+        ["mm s-1", "mm s^-1"],
+        "mm/s",
+    ),
 ]
 
 # name, form, length, value_time_at, description

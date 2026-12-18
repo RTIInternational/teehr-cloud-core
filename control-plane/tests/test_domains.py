@@ -52,6 +52,7 @@ def test_public_rows_are_seeded(client):
     assert variables["streamflow"]["canonical_unit"] == "m3/s"
     assert variables["precipitation_rate"]["canonical_unit"] == "mm/s"
     assert units["mm/s"]["to_si"] == pytest.approx(0.001)
+    assert units["mm/s"]["aliases"] == ["mm s-1", "mm s^-1"]
 
 
 def test_public_rows_are_added_by_platform_admins_only(client):
