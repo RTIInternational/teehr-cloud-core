@@ -1532,17 +1532,21 @@ def _brief(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"[:10_000]
 
 
-def work_shards(client: GrantClient, task: dict) -> None:
-    """A run's other pods (ADR-0017): wait for pod 0's plan, then claim and run
-    shards until the queue is settled. Pod 0 merges, commits and reports."""
+def wait_for_plan(client: GrantClient) -> dict:
+    """Pod 0's plan, once it has queued the shards (another pod's first step)."""
     while True:
         try:
-            plan = client._grant("GET", "shards/plan").json()["plan"]
-            break
+            return client._grant("GET", "shards/plan").json()["plan"]
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 404:
                 raise
             time.sleep(POLL_SECONDS)  # not planned yet
+
+
+def work_shards(client: GrantClient, task: dict) -> None:
+    """A run's other pods (ADR-0017): wait for pod 0's plan, then claim and run
+    shards until the queue is settled. Pod 0 merges, commits and reports."""
+    plan = wait_for_plan(client)
     wh = open_warehouse(client, task)
     tables = open_tables(task)
     outputs = ShardOutputs(client, tables, task["project"], task["run"])

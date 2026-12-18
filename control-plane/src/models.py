@@ -287,6 +287,9 @@ class Job(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What every pod working the job's shards needs beyond the task (ADR-0017), e.g.
+    # a run's mode and months, the pinned snapshots, settings found in planning.
+    shard_plan: Mapped[dict | None] = mapped_column(JSON)
 
 
 class JobLog(Base):
@@ -505,9 +508,6 @@ class Run(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # What every pod working the run's shards needs beyond the task (ADR-0017): how
-    # the run goes (mode, months), the pinned snapshots, settings found in planning.
-    shard_plan: Mapped[dict | None] = mapped_column(JSON)
 
 
 class Dashboard(Base):
@@ -567,18 +567,50 @@ class LayerTiles(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class RunShard(Base):
-    """One shard of a run, in the queue the run's pods work (ADR-0017).
+class GriddedRun(Base):
+    """A run over gridded data (ADR-0021): a layer's weights on a repo's grid, done by a
+    job as its caller, reading the repo with credentials xpublish-api gives the caller.
+
+    ``task`` is what the job works from, fixed when the run starts (the repo, the layer,
+    the method); ``result``: the dataset written, its rows and snapshots."""
+
+    __tablename__ = "gridded_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(_fk("projects"), index=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(f"{SCHEMA}.jobs.id", ondelete="SET NULL")
+    )
+    # The job's kind: weights.
+    kind: Mapped[str] = mapped_column(String(32))
+    # A JobStatus value.
+    status: Mapped[str] = mapped_column(String(16))
+    task: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class JobShard(Base):
+    """One shard of a job's work, in the queue its pods work (ADR-0017): an
+    evaluation run's observed keys, or a gridded run's segment.
 
     A pod claims a shard by raising ``attempt``; every later call names it, so a pod
     that lost its shard (its heartbeat lapsed and another pod took it) can't record
     it. ``outputs``: what the shard wrote (its state part, its pairs file, ...)."""
 
-    __tablename__ = "run_shards"
-    __table_args__ = (UniqueConstraint("run_id", "index"),)
+    __tablename__ = "job_shards"
+    __table_args__ = (UniqueConstraint("job_id", "index"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    run_id: Mapped[uuid.UUID] = mapped_column(_fk("runs"))
+    job_id: Mapped[uuid.UUID] = mapped_column(_fk("jobs"))
     index: Mapped[int] = mapped_column(Integer)
     keys: Mapped[list | None] = mapped_column(JSON)
     # queued | running | done | failed

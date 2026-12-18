@@ -137,6 +137,16 @@ class Settings:
     # share nodes with the platform's services. Empty: any untainted node.
     job_node_selector: tuple[tuple[str, str], ...] = ()
     job_tolerations: tuple[tuple[str, str | None, str | None], ...] = ()
+    # Gridded jobs (weights; ADR-0021) run a second image: the control plane's plus
+    # teehr-icechunk's gridded extras. They read Icechunk repos with credentials
+    # xpublish-api gives the caller (at its in-cluster URL). None = gridded runs
+    # disabled.
+    gridded_job_image: str | None = None
+    xpublish_internal_url: str | None = None
+    # Local S3 has no STS (KinD): gridded jobs read repos with the keys in this secret
+    # (accesskey, secretkey), at this endpoint, as notebooks do there.
+    gridded_storage_secret: str | None = None
+    gridded_storage_endpoint: str | None = None
     # A drain's pod (src/drain.py): follow-up work after writes, far lighter than a
     # run, so it can run beside other work instead of on the run nodes. Each unset
     # one falls back to its job_* setting.
@@ -262,6 +272,10 @@ def get_settings() -> Settings:
         job_cpu_request=os.getenv("JOB_CPU_REQUEST") or None,
         job_node_selector=_node_selector(os.getenv("JOB_NODE_SELECTOR")),
         job_tolerations=_tolerations(os.getenv("JOB_TOLERATIONS")),
+        gridded_job_image=os.getenv("GRIDDED_JOB_IMAGE") or None,
+        xpublish_internal_url=os.getenv("XPUBLISH_INTERNAL_URL") or None,
+        gridded_storage_secret=os.getenv("GRIDDED_STORAGE_SECRET") or None,
+        gridded_storage_endpoint=os.getenv("GRIDDED_STORAGE_ENDPOINT") or None,
         drain_memory_request=os.getenv("DRAIN_MEMORY_REQUEST") or None,
         drain_memory_limit=os.getenv("DRAIN_MEMORY_LIMIT") or None,
         drain_cpu_request=os.getenv("DRAIN_CPU_REQUEST") or None,

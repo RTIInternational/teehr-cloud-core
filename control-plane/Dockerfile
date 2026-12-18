@@ -17,6 +17,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends tippecanoe \
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir .
 
+# Built twice (garden.yaml): teehr-control-plane, and teehr-control-plane-gridded
+# (GRIDDED=1) with teehr-icechunk for gridded runs (weights). libexpat1 is a runtime
+# library the rasterio wheel needs.
+ARG GRIDDED=
+RUN if [ -n "${GRIDDED}" ]; then \
+    apt-get update && apt-get install -y --no-install-recommends libexpat1 \
+    && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir ".[gridded]"; fi
+
 # Run as a non-root user. Files are owned by it so Garden's local sync can write.
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin controlplane
 COPY --chown=10001:10001 src/ ./src/
@@ -28,7 +36,8 @@ ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
 # Fail the build if a runtime library a wheel needs is missing.
-RUN python -c "import src.main" && tippecanoe --version
+RUN python -c "import src.main" && tippecanoe --version \
+    && if [ -n "${GRIDDED}" ]; then python -c "import teehr_icechunk.zonal, src.jobs.weights"; fi
 
 EXPOSE 8000
 

@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased (gridded runs: weights and mean areal)
+
+### Summary
+- A new run type for gridded work: `POST /v1/projects/{name}/gridded-runs` with `kind: weights` builds a layer's
+  coverage weights on an Icechunk repo's grid and writes them to the project's `weights` dataset (registered on the
+  first run). The run acts as its caller, like evaluation runs.
+- `kind: mean_areal` averages a repo variable over a layer's polygons with those weights, for the written steps in a
+  window (`start`, `end`), into a timeseries dataset whose location layer is that layer. One commit replaces the
+  window's steps, so a rerun replaces rather than duplicates. It refuses weights built from polygons the layer has
+  since changed, and converts the variable's unit (its `units` attribute, or `unit`) to the dataset's.
+- A mean areal run of several segments fans out across pods like an evaluation run (ADR-0017): the shard queue now
+  belongs to the job, so any job kind can use it.
+
+### What Changed
+- `control-plane/src/routes/gridded_runs.py`, `src/models.py`, `migrations/versions/0028_gridded_runs.py`: the
+  `gridded_runs` table and its routes (start, list, get, logs, cancel), mirroring runs.
+- `control-plane/src/routes/jobs.py`: what routes that start jobs share (the token's role check, starting the job
+  as the caller, deleting it if its row isn't saved), used by evaluation runs, uploads, tiles and gridded runs; and
+  what evaluation and gridded runs share (sync with the job, get, list, logs, cancel). The token message now points
+  to `/provision` everywhere, and tiles builds delete their job if the build isn't saved.
+- `control-plane/src/jobs/mean_areal.py`: the mean areal job, on teehr-icechunk's zonal orchestration and
+  teehr-core's `TimeseriesOutputs`. Each commit records its lineage (repo,
+  grid, layer, weights and their snapshots). `src/jobs/reads.py`'s `CallerCatalog` gives worker processes the
+  catalog as the caller.
+- `control-plane/src/models.py`, `src/shards.py`, `src/routes/job_grants.py`, `migrations/versions/0029_job_shards.py`:
+  `run_shards` becomes `job_shards` (keyed by job) and the plan moves from `runs` to `jobs`; queues of runs going
+  during the upgrade move with them. `src/jobs/mean_areal.py`'s `SegmentQueue` is teehr-icechunk's `Runner` on that
+  queue: each segment is written as its claim's attempt, so a pod that lost its claim adds nothing to the commit.
+- `control-plane/src/jobs/weights.py`, `src/jobs/repos.py`: the job reads the grid with teehr-icechunk's reader, the
+  layer from the warehouse, and writes with teehr-core's `WeightsDatasets`. It opens repos with read-only credentials
+  xpublish-api gives its caller (`/api/auth/icechunk-credentials`), refreshed before they expire; job pods still have
+  no cloud identity. Local S3 has no STS, so on local jobs read with `local-s3-secrets`' keys.
+- `control-plane/Dockerfile`, `garden.yaml`: the image is built a second time with `GRIDDED=1` (the `gridded` extra:
+  teehr-icechunk), as `teehr-control-plane-gridded`, which gridded jobs run from (`GRIDDED_JOB_IMAGE`).
+- `xpublish-api/manifests/configmap.yaml.tpl`: accepts tokens for `teehr-control-plane-jobs`.
+
+### Why
+- One path for weights and mean areal for platform and user work: control-plane runs, with control-plane
+  fan-out, in place of Prefect flows (teehr-hub #707). Ingests and overviews stay on Prefect and are the only writers
+  of repos.
+
+### Upgrading
+- Gridded runs need `GRIDDED_JOB_IMAGE` and `XPUBLISH_INTERNAL_URL`; without them the route answers 503.
+- teehr-core and teehr-icechunk are pinned to branch commits (teehr-core #50 plus segment attempts, teehr-icechunk
+  segment attempts); they move to main commits before merge.
+- Fan-out is off unless `JOB_RUN_MAX_PODS` is set, as for evaluation runs (`RUN_SHARDS_PER_POD` segments a pod).
+
 ## Unreleased (one reader for gridded repos)
 
 ### Summary

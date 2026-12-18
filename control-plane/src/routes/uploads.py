@@ -12,7 +12,6 @@
 Uploading and inspecting need the write role; listing and reading need read.
 """
 
-import contextlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -26,7 +25,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src import job_logs
-from src.access import project_roles
 from src.dataset_types import (
     CROSSWALK,
     CROSSWALK_COLUMNS,
@@ -36,13 +34,11 @@ from src.dataset_types import (
 )
 from src.delegation import (
     Delegation,
-    DelegationError,
     Sealer,
     get_delegation,
     get_sealer,
 )
 from src.domains import lookup
-from src.errors import APIError
 from src.geofiles import (
     GEO_FORMATS,
     GeoFileError,
@@ -51,7 +47,7 @@ from src.geofiles import (
     read_geo,
 )
 from src.jobs import ACTIVE as ACTIVE_JOBS
-from src.jobs import JobRefused, cancel, reconcile, start_job
+from src.jobs import cancel, reconcile
 from src.kube import Kube, KubeError, get_kube
 from src.models import (
     Dataset,
@@ -64,6 +60,7 @@ from src.models import (
     Variable,
 )
 from src.refs import resolve
+from src.routes.jobs import commit_with_job, require_token_role, start_caller_job
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
@@ -689,21 +686,7 @@ def ingest_upload(
     start the load. Everything wrong is reported at once (422) before anything
     starts; the load itself checks the whole file before writing any of it."""
     project, my_role = _authorize(session, name, identity, settings, Role.WRITE)
-    if (
-        my_role is not None
-        and not identity.has_any_role(settings.admin_roles)
-        and project_roles(project.name)[my_role] not in identity.roles
-    ):
-        # The job acts with this token's roles (token exchange can't add any), so a
-        # token from before the caller's project role would fail inside the job.
-        raise APIError(
-            status.HTTP_403_FORBIDDEN,
-            f"Your access token doesn't carry your {my_role.value} role in "
-            f"'{project.name}', so the load would run without it. Get a new token "
-            "and retry; if a new token still lacks it, the role assignment is "
-            f"missing: POST /v1/projects/{project.name}/provision restores it.",
-            code="token_refresh_required",
-        )
+    require_token_role(project, my_role, identity, settings, "load")
     if kube is None or delegation is None or sealer is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -725,41 +708,13 @@ def ingest_upload(
             ]
         )
     upload.mapping, upload.dataset = mapping, dataset
-    try:
-        job = start_job(
-            session, settings, kube, delegation, sealer,
-            kind="upload", project=project,
-            caller=identity.subject, caller_token=identity.token,
-            caller_session=identity.session_id,
-        )  # fmt: skip
-    except JobRefused as exc:
-        session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
-        ) from exc
-    except DelegationError as exc:
-        session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Couldn't get a token for the job to act as you; sign in again and retry",
-        ) from exc
-    except KubeError as exc:
-        session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Couldn't start the load job",
-        ) from exc
+    job = start_caller_job(
+        session, settings, kube, delegation, sealer, identity, project, "upload", "load"
+    )
     upload.job_id, upload.status = job.id, UploadStatus.QUEUED
     upload.rows_done, upload.result, upload.problems, upload.error = 0, None, None, None
     upload.started_at = upload.finished_at = None
-    try:
-        session.commit()
-    except Exception:
-        # Without its row the Job's grant is refused anyway; don't leave it behind.
-        session.rollback()
-        with contextlib.suppress(KubeError):
-            kube.delete_job(job.k8s_name)
-        raise
+    commit_with_job(session, kube, job)
     session.refresh(upload)
     return UploadOut.model_validate(upload)
 
