@@ -2487,7 +2487,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "weights",
+            "description": "weights | mean_areal",
             "title": "Kind",
             "type": "string"
           },
@@ -3529,6 +3529,91 @@
           "projects"
         ],
         "title": "MeOut",
+        "type": "object"
+      },
+      "MeanArealRunCreate": {
+        "additionalProperties": false,
+        "description": "Average a repo variable over a layer's polygons, weighted by their coverage of\nits grid, for every written step in a window: into a timeseries dataset whose\nlocation layer is that layer, replacing the window's steps.",
+        "properties": {
+          "dataset": {
+            "description": "The timeseries dataset written, in this project; its location layer's weights on the repo's grid are used",
+            "pattern": "^[a-z][a-z0-9_]{0,59}$",
+            "title": "Dataset",
+            "type": "string"
+          },
+          "end": {
+            "description": "The window's last step, as start",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "grid_name": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,59}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The grid's name; default: the repo's own (refused if they differ)",
+            "title": "Grid Name"
+          },
+          "kind": {
+            "const": "mean_areal",
+            "title": "Kind",
+            "type": "string"
+          },
+          "min_coverage": {
+            "default": 0.9,
+            "description": "A polygon gets no value at a step where less of its weight has data",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Min Coverage",
+            "type": "number"
+          },
+          "repo": {
+            "description": "The Icechunk repo the values come from (one you may read)",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.\\-]{0,199}$",
+            "title": "Repo",
+            "type": "string"
+          },
+          "start": {
+            "description": "The window's first step (a forecast's reference_time, else value_time); without a zone, UTC",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The unit of the variable's values; default: its units attribute",
+            "title": "Unit"
+          },
+          "variable": {
+            "description": "The repo variable averaged",
+            "maxLength": 200,
+            "title": "Variable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo",
+          "variable",
+          "dataset",
+          "start",
+          "end"
+        ],
+        "title": "MeanArealRunCreate",
         "type": "object"
       },
       "MemberAdd": {
@@ -12277,7 +12362,7 @@
         ]
       },
       "post": {
-        "description": "Start a weights run (write role): 202 with the run, followed with\n`GET \u2026/gridded-runs/{id}`. The repo is read with your Icechunk access, so a repo\nyou may not read fails the run.",
+        "description": "Start a weights or mean areal run (write role): 202 with the run, followed with\n`GET \u2026/gridded-runs/{id}`. The repo is read with your Icechunk access, so a repo\nyou may not read fails the run.",
         "operationId": "start_gridded_run",
         "parameters": [
           {
@@ -12297,7 +12382,22 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WeightsRunCreate"
+                "discriminator": {
+                  "mapping": {
+                    "mean_areal": "#/components/schemas/MeanArealRunCreate",
+                    "weights": "#/components/schemas/WeightsRunCreate"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WeightsRunCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MeanArealRunCreate"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },

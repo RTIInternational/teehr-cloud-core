@@ -27,7 +27,7 @@ from src.config import Settings, get_settings
 
 _SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 #: Job kinds that read Icechunk repos, run from the gridded image (ADR-0021).
-GRIDDED = frozenset({"weights"})
+GRIDDED = frozenset({"weights", "mean_areal"})
 
 
 class KubeError(Exception):
@@ -217,7 +217,7 @@ def job_manifest(
         "apiVersion": "batch/v1",
         "kind": "Job",
         "metadata": {
-            "generateName": f"{kind}-{job_id[:8]}-",
+            "generateName": f"{kind.replace('_', '-')}-{job_id[:8]}-",
             "namespace": settings.job_namespace,
             "labels": labels,
         },

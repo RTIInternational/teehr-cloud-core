@@ -387,7 +387,8 @@ class WriteReport(WriteReportIn):
 
 def _job_datasets(session: Session, job: Job) -> set[str]:
     """The datasets a job writes: its run's tables, its upload's dataset (and that
-    dataset's series table, for a timeseries), or its layer's weights datasets."""
+    dataset's series table, for a timeseries), its layer's weights datasets, or its
+    mean areal dataset."""
     if job.kind == "run":
         run = _run(session, job)
         if run is not None and run.task:
@@ -410,6 +411,10 @@ def _job_datasets(session: Session, job: Job) -> set[str]:
             project = session.get(Project, job.project_id)
             layer = gridded.task["layer"]["ref"]
             return {d.name for d in _weights(session, project, layer)}
+    if job.kind == "mean_areal":
+        gridded = _gridded(session, job)
+        if gridded is not None:
+            return {gridded.task["dataset"]}
     return set()
 
 

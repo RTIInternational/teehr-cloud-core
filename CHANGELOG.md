@@ -1,15 +1,23 @@
 # Changelog
 
-## Unreleased (gridded runs: weights)
+## Unreleased (gridded runs: weights and mean areal)
 
 ### Summary
 - A new run type for gridded work: `POST /v1/projects/{name}/gridded-runs` with `kind: weights` builds a layer's
   coverage weights on an Icechunk repo's grid and writes them to the project's `weights` dataset (registered on the
   first run). The run acts as its caller, like evaluation runs.
+- `kind: mean_areal` averages a repo variable over a layer's polygons with those weights, for the written steps in a
+  window (`start`, `end`), into a timeseries dataset whose location layer is that layer. One commit replaces the
+  window's steps, so a rerun replaces rather than duplicates. It refuses weights built from polygons the layer has
+  since changed, and converts the variable's unit (its `units` attribute, or `unit`) to the dataset's.
 
 ### What Changed
 - `control-plane/src/routes/gridded_runs.py`, `src/models.py`, `migrations/versions/0028_gridded_runs.py`: the
   `gridded_runs` table and its routes (start, list, get, logs, cancel), mirroring runs.
+- `control-plane/src/jobs/mean_areal.py`: the mean areal job, on teehr-icechunk's zonal orchestration (one pod; its
+  segments run one after another) and teehr-core's `TimeseriesOutputs`. Each commit records its lineage (repo,
+  grid, layer, weights and their snapshots). `src/jobs/reads.py`'s `CallerCatalog` gives worker processes the
+  catalog as the caller.
 - `control-plane/src/jobs/weights.py`, `src/jobs/repos.py`: the job reads the grid with teehr-icechunk's reader, the
   layer from the warehouse, and writes with teehr-core's `WeightsDatasets`. It opens repos with read-only credentials
   xpublish-api gives its caller (`/api/auth/icechunk-credentials`), refreshed before they expire; job pods still have
@@ -19,7 +27,7 @@
 - `xpublish-api/manifests/configmap.yaml.tpl`: accepts tokens for `teehr-control-plane-jobs`.
 
 ### Why
-- One path for weights (and next, mean areal) for platform and user work: control-plane runs, with control-plane
+- One path for weights and mean areal for platform and user work: control-plane runs, with control-plane
   fan-out, in place of Prefect flows (teehr-hub #707). Ingests and overviews stay on Prefect and are the only writers
   of repos.
 

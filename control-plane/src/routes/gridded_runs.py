@@ -2,8 +2,10 @@
 
 A weights run builds a layer's coverage weights on a repo's grid into the layer's
 `weights` dataset on that grid (registered on first use, replaced whole by each run).
-The job reads the repo with read-only credentials xpublish-api gives the caller, so
-only repos they may read can be used.
+A mean areal run averages a repo variable over a layer's polygons with those weights,
+for the written steps in a window, into a timeseries dataset keyed by the layer (the
+window's steps replaced in one commit). The job reads the repo with read-only
+credentials xpublish-api gives the caller, so only repos they may read can be used.
 
 - ``POST /v1/projects/{name}/gridded-runs`` starts one (write role); 202.
 - ``GET …/gridded-runs`` lists the project's, newest first; ``GET …/{id}`` follows one;
@@ -15,12 +17,13 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src import job_logs
 from src.access import project_roles
+from src.dataset_types import TIMESERIES
 from src.delegation import (
     Delegation,
     DelegationError,
@@ -31,9 +34,9 @@ from src.delegation import (
 from src.errors import APIError
 from src.jobs import ACTIVE, JobRefused, cancel, reconcile, start_job
 from src.kube import Kube, KubeError, get_kube
-from src.models import GriddedRun, Job, Role
+from src.models import Dataset, GriddedRun, Job, Project, Role
 from src.refs import qualify
-from src.routes.datasets import _authorize_dataset_op, _layer
+from src.routes.datasets import _authorize_dataset_op, _layer, _weights
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
@@ -52,6 +55,7 @@ from src.schemas import (
 router = APIRouter(prefix="/v1/projects/{name}/gridded-runs", tags=["gridded runs"])
 
 KubeDep = Annotated[Kube | None, Depends(get_kube)]
+REPO_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,199}$"
 ACTIVE_STATUS = tuple(s.value for s in ACTIVE)
 
 
@@ -61,7 +65,7 @@ class WeightsRunCreate(StrictInput):
 
     kind: Literal["weights"]
     repo: str = Field(
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,199}$",
+        pattern=REPO_PATTERN,
         description="The Icechunk repo whose grid the weights index (one you may read)",
     )
     layer: str = Field(
@@ -95,11 +99,61 @@ class WeightsRunCreate(StrictInput):
     )
 
 
+class MeanArealRunCreate(StrictInput):
+    """Average a repo variable over a layer's polygons, weighted by their coverage of
+    its grid, for every written step in a window: into a timeseries dataset whose
+    location layer is that layer, replacing the window's steps."""
+
+    kind: Literal["mean_areal"]
+    repo: str = Field(
+        pattern=REPO_PATTERN,
+        description="The Icechunk repo the values come from (one you may read)",
+    )
+    variable: str = Field(max_length=200, description="The repo variable averaged")
+    dataset: str = Field(
+        pattern=PROJECT_NAME_PATTERN,
+        description="The timeseries dataset written, in this project; its location "
+        "layer's weights on the repo's grid are used",
+    )
+    start: datetime = Field(
+        description="The window's first step (a forecast's reference_time, else "
+        "value_time); without a zone, UTC"
+    )
+    end: datetime = Field(description="The window's last step, as start")
+    unit: str | None = Field(
+        default=None,
+        max_length=64,
+        description="The unit of the variable's values; default: its units attribute",
+    )
+    grid_name: str | None = Field(
+        default=None,
+        pattern=PROJECT_NAME_PATTERN,
+        description="The grid's name; default: the repo's own (refused if they differ)",
+    )
+    min_coverage: float = Field(
+        default=0.9,
+        ge=0,
+        le=1,
+        description="A polygon gets no value at a step where less of its weight has data",
+    )
+
+    @model_validator(mode="after")
+    def _window(self) -> "MeanArealRunCreate":
+        if self.end < self.start:
+            raise ValueError("end is before start")
+        return self
+
+
+GriddedRunCreate = Annotated[
+    WeightsRunCreate | MeanArealRunCreate, Field(discriminator="kind")
+]
+
+
 class GriddedRunOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    kind: str = Field(description="weights")
+    kind: str = Field(description="weights | mean_areal")
     status: str = Field(description="queued | running | succeeded | failed | cancelled")
     task: dict[str, Any] = Field(description="What the run was asked to do")
     result: dict[str, Any] | None = Field(
@@ -113,10 +167,13 @@ class GriddedRunOut(BaseModel):
 
 
 def _out(run: GriddedRun) -> GriddedRunOut:
+    """The run, with its task's datasets as references."""
     out = GriddedRunOut.model_validate(run)
-    out.task = {k: v for k, v in run.task.items() if k != "layer"} | {
-        "layer": run.task["layer"]["ref"]
-    }
+    task = dict(run.task)
+    task["layer"] = task["layer"]["ref"]
+    if "weights" in task:
+        task["weights"] = [w["ref"] for w in task["weights"]]
+    out.task = task
     return out
 
 
@@ -148,7 +205,7 @@ def _get(session: Session, project_id: uuid.UUID, run_id: uuid.UUID) -> GriddedR
 )
 def start_gridded_run(
     name: ProjectName,
-    body: WeightsRunCreate,
+    body: GriddedRunCreate,
     session: SessionDep,
     identity: IdentityDep,
     settings: SettingsDep,
@@ -156,7 +213,7 @@ def start_gridded_run(
     delegation: Annotated[Delegation | None, Depends(get_delegation)],
     sealer: Annotated[Sealer | None, Depends(get_sealer)],
 ) -> GriddedRunOut:
-    """Start a weights run (write role): 202 with the run, followed with
+    """Start a weights or mean areal run (write role): 202 with the run, followed with
     `GET …/gridded-runs/{id}`. The repo is read with your Icechunk access, so a repo
     you may not read fails the run."""
     project, my_role = _authorize_dataset_op(
@@ -185,21 +242,10 @@ def start_gridded_run(
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Gridded runs aren't configured"
         )
-    found = _layer(session, project, body.layer)
-    layer = found.dataset
-    if "geometry_hash" not in {c["name"] for c in layer.columns or []}:
-        raise APIError(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            f"'{body.layer}' has no geometry_hash column: reload it to build weights",
-        )
-    task = body.model_dump(exclude={"kind", "layer"}) | {
-        "layer": {
-            "project": found.project.name,
-            "name": layer.name,
-            "ref": qualify(found.project, project, layer.name),
-            "columns": layer.columns,
-        }
-    }
+    if isinstance(body, WeightsRunCreate):
+        task = _weights_task(session, project, body)
+    else:
+        task = _mean_areal_task(session, project, body)
     try:
         job = start_job(
             session, settings, kube, delegation, sealer,
@@ -233,6 +279,74 @@ def start_gridded_run(
     session.commit()
     session.refresh(run)
     return _out(run)
+
+
+def _weights_task(session: Session, project: Project, body: WeightsRunCreate) -> dict:
+    found = _layer(session, project, body.layer)
+    layer = found.dataset
+    if "geometry_hash" not in {c["name"] for c in layer.columns or []}:
+        raise APIError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"'{body.layer}' has no geometry_hash column: reload it to build weights",
+        )
+    return body.model_dump(exclude={"kind", "layer"}) | {
+        "layer": {
+            "project": found.project.name,
+            "name": layer.name,
+            "ref": qualify(found.project, project, layer.name),
+            "columns": layer.columns,
+        }
+    }
+
+
+def _mean_areal_task(
+    session: Session, project: Project, body: MeanArealRunCreate
+) -> dict:
+    """The task: the dataset, its layer and the layer's weights the run may use (this
+    project's, then the layer's own project's), one per grid."""
+    target = session.scalar(
+        select(Dataset).where(
+            Dataset.project_id == project.id, Dataset.name == body.dataset
+        )
+    )
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No dataset '{body.dataset}'")
+    ref = (target.properties or {}).get("location_layer")
+    if target.kind != TIMESERIES or not ref:
+        raise APIError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"'{body.dataset}' isn't a timeseries dataset with a location layer",
+        )
+    found = _layer(session, project, ref)
+    owners = [project] if found.project.id == project.id else [project, found.project]
+    weights: dict[str, dict] = {}
+    for owner in owners:
+        for w in _weights(
+            session, owner, qualify(found.project, owner, found.dataset.name)
+        ):
+            props = w.properties or {}
+            weights.setdefault(props["grid_name"], {
+                "project": owner.name, "name": w.name,
+                "ref": qualify(owner, project, w.name),
+                "layer": props["layer"], "grid_name": props["grid_name"],
+            })  # fmt: skip
+    if body.grid_name is not None:
+        weights = {k: v for k, v in weights.items() if k == body.grid_name}
+    if not weights:
+        raise APIError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"'{ref}' has no weights"
+            + (f" on grid {body.grid_name}" if body.grid_name else "")
+            + ": build them with a weights run",
+        )
+    return body.model_dump(mode="json", exclude={"kind"}) | {
+        "layer": {
+            "project": found.project.name,
+            "name": found.dataset.name,
+            "ref": ref,
+        },
+        "weights": list(weights.values()),
+    }
 
 
 @router.get(

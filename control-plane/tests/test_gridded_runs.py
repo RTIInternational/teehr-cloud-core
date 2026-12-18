@@ -1,11 +1,15 @@
-"""Gridded runs (ADR-0021): a weights run starts a job on the gridded image that acts as
-its caller, finds or registers the layer's weights dataset, and reports its write."""
+"""Gridded runs (ADR-0021): weights and mean areal runs start a job on the gridded image
+that acts as its caller. A weights run finds or registers the layer's weights dataset;
+a mean areal run writes a timeseries dataset with its layer's weights."""
 
 import dataclasses
+import pickle
 
+import pandas as pd
 import pytest
 
 from src.config import get_settings
+from src.jobs import mean_areal as mean_areal_job
 from src.jobs import weights as weights_job
 from src.jobs.grant import GrantClient, LoadFailed
 from src.jobs.writes import report
@@ -14,12 +18,16 @@ from tests.test_datasets import ALICE
 from tests.test_datasets import tables as tables  # noqa: F401  (fixture)
 from tests.test_ingest import ALICE_NOW, grant_of
 from tests.test_ingest import jobs as jobs  # noqa: F401  (fixture)
-from tests.test_layers import layer, timeseries
+from tests.test_layers import create, layer, timeseries
 from tests.test_uploads import staging as staging  # noqa: F401  (fixture)
 
 RUNS = "/v1/projects/flood/gridded-runs"
 REPO = "nwm31_forcing_analysis_assim_hawaii"
 BODY = {"kind": "weights", "repo": REPO, "layer": "basins"}
+MEAN_AREAL = {
+    "kind": "mean_areal", "repo": REPO, "variable": "RAINRATE", "dataset": "basin_rain",
+    "start": "2026-12-01T00:00:00", "end": "2026-12-01T23:00:00",
+}  # fmt: skip
 
 
 @pytest.fixture
@@ -36,7 +44,8 @@ def gridded(jobs):  # noqa: F811
 
 
 def start(client, **body):
-    return client.post(RUNS, json={**BODY, **body}, headers=ALICE_NOW)
+    base = BODY if body.get("kind", "weights") == "weights" else {}
+    return client.post(RUNS, json={**base, **body}, headers=ALICE_NOW)
 
 
 def job_of(client, kube) -> GrantClient:
@@ -122,3 +131,93 @@ def test_grid_name_must_match_the_repo():
         weights_job._grid_name("hawaii", "conus")
     with pytest.raises(LoadFailed, match="no grid_name"):
         weights_job._grid_name(None, None)
+
+
+def weights_dataset(client, name="hawaii_grid_basins_weights", grid_name="hawaii_grid"):
+    resp = create(client, {
+        "type": "weights", "name": name, "layer": "basins", "grid_name": grid_name,
+        "weights_method": "exactextract_coverage",
+    })  # fmt: skip
+    assert resp.status_code == 201, resp.text
+
+
+def test_mean_areal_run_uses_its_layers_weights(client, tables, gridded):  # noqa: F811
+    kube, _ = gridded
+    layer(client, name="basins")
+    timeseries(client, "basin_rain", location_layer="basins")
+    resp = start(client, **MEAN_AREAL)
+    assert resp.status_code == 422 and "build them with a weights run" in resp.text
+    weights_dataset(client)
+    assert start(client, **MEAN_AREAL, grid_name="conus_grid").status_code == 422
+
+    resp = start(client, **MEAN_AREAL)
+    assert resp.status_code == 202, resp.text
+    run = resp.json()
+    assert (run["kind"], run["status"]) == ("mean_areal", "queued")
+    assert run["task"]["layer"] == "basins"
+    assert run["task"]["weights"] == ["hawaii_grid_basins_weights"]
+    manifest = kube.created[-1]
+    assert manifest["metadata"]["generateName"].startswith("mean-areal-")
+    assert manifest["spec"]["template"]["spec"]["containers"][0]["image"] == (
+        "cp-gridded:test"
+    )
+
+    job = job_of(client, kube)
+    spec = job.task()["mean_areal"]
+    assert spec["dataset"] == "basin_rain" and spec["start"] == "2026-12-01T00:00:00"
+    assert spec["weights"] == [{
+        "project": "flood", "name": "hawaii_grid_basins_weights",
+        "ref": "hawaii_grid_basins_weights", "layer": "basins",
+        "grid_name": "hawaii_grid",
+    }]  # fmt: skip
+    tables.snapshot = 9_000_000_000_000_000_002
+    report(job, "basin_rain", "overwrite", None, 24, tables.snapshot)
+    with pytest.raises(LoadFailed, match="Not one of this job's datasets"):
+        report(job, "hawaii_grid_basins_weights", "overwrite", None, 3, tables.snapshot)
+
+
+def test_mean_areal_needs_a_timeseries_on_a_layer(client, tables, gridded):  # noqa: F811
+    layer(client, name="basins")
+    weights_dataset(client)
+    assert start(client, **MEAN_AREAL).status_code == 404
+    timeseries(client, "basin_rain")
+    assert start(client, **MEAN_AREAL).status_code == 422
+    assert start(client, **{**MEAN_AREAL, "dataset": "basins"}).status_code == 422
+    backwards = {**MEAN_AREAL, "start": "2026-12-02T00:00:00"}
+    assert start(client, **backwards).status_code == 422
+
+
+def test_mean_areal_helpers():
+    weights = [{"grid_name": "hawaii_grid", "ref": "w"}]
+    assert mean_areal_job._on_grid(weights, "hawaii_grid", "basins")["ref"] == "w"
+    with pytest.raises(LoadFailed, match="no weights on grid conus"):
+        mean_areal_job._on_grid(weights, "conus", "basins")
+    assert mean_areal_job._utc("2026-12-01T05:00:00-05:00") == pd.Timestamp(
+        "2026-12-01T10:00:00"
+    )
+    assert mean_areal_job._utc("2026-12-01T05:00:00") == pd.Timestamp(
+        "2026-12-01T05:00"
+    )
+    cycles = pd.MultiIndex.from_product(
+        [pd.to_datetime(["2026-12-01T00", "2026-12-01T06"]), [1, 2]],
+        names=["reference_time", "lead_time"],
+    )
+    column, times = mean_areal_job._steps(cycles, "reference_time")
+    assert column == "reference_time" and times.max() == pd.Timestamp("2026-12-01T06")
+    assert mean_areal_job._steps(pd.DatetimeIndex(["2026-12-01"]), "time")[0] == (
+        "value_time"
+    )
+
+
+def test_caller_catalog_pickles_without_its_client():
+    from src.jobs.reads import CallerCatalog, CatalogAccess
+
+    catalog = CallerCatalog(CatalogAccess("http://p", "w", "r"), "http://cp", "grant")
+    catalog._client = GrantClient("http://cp", "grant")
+    copy = pickle.loads(pickle.dumps(catalog))
+    assert copy._client is None and copy._catalog is None
+    assert (copy.base_url, copy.grant, copy.access) == (
+        "http://cp",
+        "grant",
+        catalog.access,
+    )
