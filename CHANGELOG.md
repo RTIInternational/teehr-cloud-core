@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased (one reader for gridded repos)
+
+### Summary
+- xpublish-api and the notebook client (`icechunk_access`) read Icechunk repos with teehr-icechunk's reader,
+  `teehr_icechunk.read`, instead of their own copies of the repo contract.
+
+### What Changed
+- `xpublish-api/src/provider.py`, `src/main.py`: repos open with `read.open_repo` (anonymous access to virtual chunk
+  sources) and groups with `read.open_data`; the grid spec, data group, overview levels and written slots come from
+  the reader. Serving tweaks (no dask, no cache, the T axis on `reference_time`) and placeholder repos stay here.
+- `jupyterhub-docker/icechunk_access/icechunk_access.py`: `open_icechunk_repo` and `open_icechunk_dataset` use the
+  reader. `open_icechunk_dataset` still opens with dask (`chunks="auto"`) and keeps only written steps by default.
+- `xpublish-api/pyproject.toml` and `jupyterhub-docker/Dockerfile.jupyter-driver`: install teehr-icechunk (archive
+  pinned by SHA; the driver installs it with teehr) and `icechunk~=2.4.1` (was `~=2.2.2`), the version it requires.
+
+### Why
+- One reader for the platform, notebooks and outside users (teehr-hub #707, alongside Phase 3). A change to the repo
+  contract is now a teehr-icechunk change and a pin bump here.
+
+### Upgrading
+- teehr-icechunk is pinned to teehr-icechunk #25's branch commit; it moves to its main commit before merge.
+- Repos written with icechunk 2.1–2.4 read the same on 2.4. The Spark executor stays on icechunk 2.1 for now.
+
 ## Unreleased (gridded v1 domains, weights and geometry hashes)
 
 ### Summary

@@ -2,6 +2,8 @@
 FROM pangeo/base-notebook:2025.07.31
 
 ARG TEEHR_VERSION
+# teehr-icechunk's reader, which icechunk_access uses; installed with teehr so pip resolves them together
+ARG TEEHR_ICECHUNK_VERSION=838d4f63f530a4c9ae55275cd706a478f1b0934d
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
@@ -98,9 +100,9 @@ RUN pip install --no-cache-dir \
     nbconvert \
     trino \
     plotly \
-    "icechunk~=2.2.2"
+    "icechunk~=2.4.1"
 
-# Install TEEHR. On x86_64 everything installs from wheels. exactextract has no
+# Install TEEHR and teehr-icechunk. On x86_64 everything installs from wheels. exactextract has no
 # aarch64 wheel (local KinD on Apple Silicon), so there it is compiled: the
 # toolchain and -dev headers are installed and purged in this same layer, keeping
 # gdal-bin so the GDAL/GEOS runtime libraries exactextract links against remain.
@@ -110,6 +112,7 @@ RUN if [ "$(uname -m)" = "aarch64" ]; then \
         export GDAL_CONFIG=/usr/bin/gdal-config; \
     fi \
     && GIT_LFS_SKIP_SMUDGE=1 pip install --no-cache-dir "git+https://github.com/RTIInternational/teehr.git@${TEEHR_VERSION}" \
+        "teehr-icechunk @ https://github.com/RTIInternational/teehr-icechunk/archive/${TEEHR_ICECHUNK_VERSION}.zip" \
     && if [ -n "${BUILD_DEPS:-}" ]; then \
         apt-get purge -y --auto-remove $BUILD_DEPS && rm -rf /var/lib/apt/lists/*; \
     fi
@@ -137,8 +140,8 @@ RUN export HOME="$(mktemp -d)" \
     && hardlink /opt/ivy \
     && chown -R ${NB_USER}:${NB_USER} /opt/ivy
 
-# Notebook client for Icechunk repos (icechunk_access). --no-deps keeps the pinned teehr and
-# icechunk above; the source is removed so only the root-owned installed copy remains.
+# Notebook client for Icechunk repos (icechunk_access). --no-deps keeps the pinned teehr,
+# teehr-icechunk and icechunk above; the source is removed so only the root-owned installed copy remains.
 COPY icechunk_access /tmp/icechunk_access
 RUN pip install --no-cache-dir --no-deps /tmp/icechunk_access && rm -rf /tmp/icechunk_access
 
@@ -148,7 +151,7 @@ RUN pip install --no-cache-dir --no-deps /tmp/icechunk_access && rm -rf /tmp/ice
 # teehr that lacks teehr.utils.keycloak_auth (stable/previous), so it is only
 # checked where that module exists.
 RUN export HOME="$(mktemp -d)" \
-    && python -c "import teehr, pyspark, selenium, icechunk, holoviews, hvplot, PIL" \
+    && python -c "import teehr, teehr_icechunk.read, pyspark, selenium, icechunk, holoviews, hvplot, PIL" \
     && python -c "import importlib.util as u; u.find_spec('teehr.utils.keycloak_auth') and __import__('icechunk_access')" \
     && java -version && geckodriver --version && firefox --version \
     && rm -rf "$HOME"

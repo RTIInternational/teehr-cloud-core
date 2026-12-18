@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import icechunk as ic
 import requests
 import xarray as xr
-import zarr
+from teehr_icechunk import read
 
 try:
     from teehr.utils.keycloak_auth import refresh_user_token_from_env
@@ -34,12 +34,6 @@ XPUBLISH_API_URL = os.getenv("XPUBLISH_API_URL", "http://xpublish-api:8000").rst
 USE_STS = os.getenv("ICECHUNK_USE_STS", "false").strip().lower() == "true"
 # Renew a minute early, so a read never starts with credentials about to expire
 EXPIRY_MARGIN = timedelta(seconds=60)
-# Names the ingest flows write into repos; see teehr-icechunk's spec/gridded-repo-contract.md
-DATA_GROUP_ATTR = "data_group"
-DEFAULT_DATA_GROUP = "/data"
-APPEND_DIM_ATTR = "append_dim"
-# Per-step status: 0 and up hold data; -1 is not yet written, -2 never published
-STATUS_COORD = "status"
 SESSION_EXPIRED = (
     "Your Keycloak session has expired; restart your server from the hub control panel "
     "(File > Hub Control Panel > Stop My Server, then Start My Server)"
@@ -115,18 +109,6 @@ def list_icechunk_repos() -> list[str]:
     return _xpublish("GET", "/api/dataset-keys")["datasets"]
 
 
-def _anonymous_credentials(url_prefix: str):
-    # Copied from xpublish-api's provider; virtual references point at public source buckets
-    scheme = url_prefix.split("://", 1)[0]
-    if scheme in ("http", "https"):
-        return ic.credentials.HttpAccess
-    if scheme in ("gs", "gcs"):
-        return ic.Credentials.Gcs(ic.credentials.gcs_credentials(anonymous=True))
-    if scheme == "s3":
-        return ic.Credentials.S3(ic.credentials.s3_credentials(anonymous=True))
-    return None
-
-
 def _storage(body: dict, prefix: str) -> ic.storage.Storage:
     bucket = body["bucket"]
     region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
@@ -149,33 +131,16 @@ def open_icechunk_repo(name: str) -> ic.Repository:
     body = _request_credentials()
     if name not in body["repos"]:
         raise PermissionError(f"You may not read Icechunk repo '{name}'")
-    storage = _storage(body, f"{body['prefix']}/{name}")
-    config = ic.Repository.fetch_config(storage)
-    containers = (config.virtual_chunk_containers if config else None) or {}
-    return ic.Repository.open(
-        storage,
-        authorize_virtual_chunk_access={prefix: _anonymous_credentials(prefix) for prefix in containers},
-    )
+    return read.open_repo(_storage(body, f"{body['prefix']}/{name}"))
 
 
-def open_icechunk_dataset(
-    name: str, branch: str = "main", written_only: bool = True, **open_zarr_kwargs
-) -> xr.Dataset:
-    """Open a repo's data (its data or references group) as an xarray Dataset.
+def open_icechunk_dataset(name: str, branch: str = "main", written_only: bool = True, **open_kwargs) -> xr.Dataset:
+    """Open a repo's data (its data or references group) as an xarray Dataset, lazily with dask.
 
     A repo's time grid has a slot for every step from its first, written or not. By default only the
     slots along its time axis (time steps, or a forecast's cycles) with data are kept: a forecast
     cycle stays if any of its leads is written. ``written_only=False`` returns the full grid.
+    ``open_kwargs`` go to ``xarray.open_dataset``, e.g. ``chunks={"time": 24}``.
     """
     session = open_icechunk_repo(name).readonly_session(branch)
-    attrs = zarr.open_group(session.store, mode="r", zarr_format=3).attrs
-    group = attrs.get(DATA_GROUP_ATTR, DEFAULT_DATA_GROUP)
-    ds = xr.open_zarr(session.store, group=group, consolidated=False, **open_zarr_kwargs)
-    if written_only and STATUS_COORD in ds.coords:
-        dim = attrs.get(APPEND_DIM_ATTR, "time")
-        written = ds[STATUS_COORD] >= 0
-        other_dims = [d for d in written.dims if d != dim]
-        if other_dims:
-            written = written.any(other_dims)
-        ds = ds.isel({dim: written.values})
-    return ds
+    return read.open_data(session.store, written_only=written_only, **{"chunks": "auto", **open_kwargs})
