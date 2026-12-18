@@ -29,7 +29,7 @@ import icechunk as ic
 import xarray as xr
 from pydantic import PrivateAttr
 from teehr_icechunk import read
-from teehr_icechunk.repo_const import DATA_GROUP_PATH, OVERVIEW_GROUP_PATH, REFERENCE_TIME, VALUE_TIME
+from teehr_icechunk.repo_const import REFERENCE_TIME, VALUE_TIME
 from xpublish import Plugin, hookimpl
 from xpublish_tiles.multiscale import assign_leaf_xpublish_ids
 
@@ -82,31 +82,6 @@ class _CacheEntry:
 
     def is_checked(self, ttl: float) -> bool:
         return (time.monotonic() - self.checked_at) < ttl
-
-
-def _ensure_repo_initialized(storage, branch: str) -> None:
-    """Create an empty icechunk repo if one does not already exist.
-
-    On first deployment the repo may not yet exist, which would cause
-    ``ic.Repository.open()`` to raise ``icechunk.IcechunkError``.  This
-    function guards against that by creating the repo and writing empty
-    placeholder zarr groups for ``/overviews`` and ``/data`` so that
-    ``xr.open_datatree`` and ``xr.open_zarr`` succeed at startup.  The
-    Prefect ingest workflow will subsequently overwrite both groups with
-    real data using ``mode="w"``.
-    """
-    if ic.Repository.exists(storage):
-        logger.info("Icechunk repo already exists, skipping initialization")
-        return
-
-    logger.info("Icechunk repo not found — creating empty repo with placeholder groups")
-    repo = ic.Repository.create(storage)
-    session = repo.writable_session(branch)
-    empty_ds = xr.Dataset()
-    empty_ds.to_zarr(session.store, group=OVERVIEW_GROUP_PATH, mode="w", zarr_format=3, consolidated=False)
-    empty_ds.to_zarr(session.store, group=DATA_GROUP_PATH, mode="w", zarr_format=3, consolidated=False)
-    session.commit("Initialize empty repo placeholder")
-    logger.info("Empty icechunk repo initialized on branch '%s'", branch)
 
 
 class IcechunkDatasetProvider(Plugin):
@@ -280,7 +255,6 @@ class IcechunkDatasetProvider(Plugin):
                 # redundant opens when multiple threads race on a cold cache.
                 if cfg.name not in self._repos:
                     storage = ic.s3_storage(bucket=cfg.bucket, prefix=cfg.prefix, **self._storage_kwargs)
-                    _ensure_repo_initialized(storage, self.branch)
                     self._repos[cfg.name] = read.open_repo(storage)
         return self._repos[cfg.name]
 

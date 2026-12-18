@@ -9,7 +9,9 @@
 ### What Changed
 - `xpublish-api/src/provider.py`, `src/main.py`: repos open with `read.open_repo` (anonymous access to virtual chunk
   sources) and groups with `read.open_data`; the grid spec, data group, overview levels and written slots come from
-  the reader. Serving tweaks (no dask, no cache, the T axis on `reference_time`) and placeholder repos stay here.
+  the reader. Serving tweaks (no dask, no cache, the T axis on `reference_time`) stay here.
+  xpublish-api no longer creates an empty placeholder repo when a listed prefix has none: it only reads repos (its
+  EKS role is read-only), and only ingests write them.
 - `jupyterhub-docker/icechunk_access/icechunk_access.py`: `open_icechunk_repo` and `open_icechunk_dataset` use the
   reader. `open_icechunk_dataset` still opens with dask (`chunks="auto"`) and keeps only written steps by default.
 - `xpublish-api/pyproject.toml` and `jupyterhub-docker/Dockerfile.jupyter-driver`: install teehr-icechunk (archive
