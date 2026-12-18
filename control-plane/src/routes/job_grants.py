@@ -15,7 +15,7 @@ user token. A grant works only while its job is queued or running:
 - ``POST /v1/job-grants/work``, ``DELETE /v1/job-grants/work``: URLs to put and get
   a run's work files (its shards' state parts, ADR-0017) in the staging bucket, under
   ``runs/<run id>/``, and their deletion (also when the job finishes).
-- ``/v1/job-grants/shards...``: the run's shard queue (ADR-0017, ``src/shards.py``):
+- ``/v1/job-grants/shards...``: the job's shard queue (ADR-0017, ``src/shards.py``):
   pod 0 queues the plan and shards; pods claim, heartbeat, finish or fail shards.
 - ``POST /v1/job-grants/writes``: a write the job committed to one of its run's
   tables itself (ADR-0016): checked against the table's snapshots and recorded as
@@ -529,19 +529,23 @@ def delete_work(
     return {"deleted": staging.delete_prefix(_work_prefix(run))}
 
 
-# -- the run's shard queue (ADR-0017) ----------------------------------------------
+# -- the job's shard queue (ADR-0017) ----------------------------------------------
 
 
-def _shard_run(job: Job, session: Session) -> Run:
-    run = _run(session, job)
-    if job.kind != "run" or run is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a run's job")
-    return run
+#: Job kinds whose pods work a shard queue.
+SHARDED = frozenset({"run", "mean_areal"})
+
+
+def _shard_job(job: Job) -> Job:
+    if job.kind not in SHARDED:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a job with shards")
+    return job
 
 
 class ShardPlan(BaseModel):
     plan: dict
-    # Each shard's observed series keys (None: all of them, one shard).
+    # Each shard's keys: a run's observed series keys (None: all of them, one
+    # shard), a gridded run's segment.
     shards: list[list[str] | None] = Field(max_length=100_000)
 
 
@@ -560,9 +564,9 @@ def queue_shards(
     settings: SettingsDep,
     kube: Annotated[Kube | None, Depends(get_kube)],
 ) -> Response:
-    """Pod 0: the run's plan and shards (replacing any queued before). A run with
+    """Pod 0: the job's plan and shards (replacing any queued before). A job with
     enough shards gets more pods: its Job is scaled up (ADR-0017)."""
-    shards.queue(session, _shard_run(job, session), body.plan, body.shards)
+    shards.queue(session, _shard_job(job), body.plan, body.shards)
     pods = run_pods(settings, len(body.shards))
     if pods > 1 and kube is not None and job.k8s_name:
         try:
@@ -574,10 +578,9 @@ def queue_shards(
 
 @router.get("/shards/plan")
 def shard_plan(job: JobDep, session: SessionDep) -> dict:
-    run = _shard_run(job, session)
-    if run.shard_plan is None:
+    if _shard_job(job).shard_plan is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not planned yet")
-    return {"plan": run.shard_plan}
+    return {"plan": job.shard_plan}
 
 
 class ShardClaim(BaseModel):
@@ -590,7 +593,7 @@ def claim_shard(
 ) -> dict:
     """The next shard to run, or none (``settled``: none will come)."""
     lapse = timedelta(seconds=settings.shard_heartbeat_lapse_seconds)
-    got = shards.claim(session, _shard_run(job, session), body.worker, lapse)
+    got = shards.claim(session, _shard_job(job), body.worker, lapse)
     if got.shard is None:
         return {"shard": None, "settled": got.settled}
     s = got.shard
@@ -612,7 +615,7 @@ def _lost() -> HTTPException:
 def shard_heartbeat(
     index: int, body: ShardAttempt, job: JobDep, session: SessionDep
 ) -> Response:
-    if not shards.heartbeat(session, _shard_run(job, session), index, body.attempt):
+    if not shards.heartbeat(session, _shard_job(job), index, body.attempt):
         raise _lost()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -625,8 +628,7 @@ class ShardDone(ShardAttempt):
 def shard_done(
     index: int, body: ShardDone, job: JobDep, session: SessionDep
 ) -> Response:
-    run = _shard_run(job, session)
-    if not shards.done(session, run, index, body.attempt, body.outputs):
+    if not shards.done(session, _shard_job(job), index, body.attempt, body.outputs):
         raise _lost()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -640,8 +642,9 @@ class ShardFailed(ShardAttempt):
 def shard_fail(
     index: int, body: ShardFailed, job: JobDep, session: SessionDep
 ) -> Response:
-    run = _shard_run(job, session)
-    if not shards.fail(session, run, index, body.attempt, body.error, body.retry):
+    if not shards.fail(
+        session, _shard_job(job), index, body.attempt, body.error, body.retry
+    ):
         raise _lost()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -649,7 +652,7 @@ def shard_fail(
 @router.get("/shards")
 def shard_summary(job: JobDep, session: SessionDep) -> dict:
     """Counts by status, and the outputs of the shards done."""
-    return shards.summary(session, _shard_run(job, session))
+    return shards.summary(session, _shard_job(job))
 
 
 # -- tiles built by a load (ADR-0026) --------------------------------------------------

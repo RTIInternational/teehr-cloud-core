@@ -4,6 +4,7 @@ a mean areal run writes a timeseries dataset with its layer's weights."""
 
 import dataclasses
 import pickle
+import types
 
 import pandas as pd
 import pytest
@@ -221,3 +222,59 @@ def test_caller_catalog_pickles_without_its_client():
         "grant",
         catalog.access,
     )
+
+
+def test_mean_areal_segments_fan_out_on_the_jobs_queue(client, tables, gridded):  # noqa: F811
+    from teehr_icechunk.segments import Segment
+
+    kube, _ = gridded
+    settings = app.dependency_overrides[get_settings]()
+    app.dependency_overrides[get_settings] = lambda: dataclasses.replace(
+        settings, run_max_pods=4, run_shards_per_pod=1
+    )
+    layer(client, name="basins")
+    timeseries(client, "basin_rain", location_layer="basins")
+    weights_dataset(client)
+    assert start(client, **MEAN_AREAL).status_code == 202
+    job = job_of(client, kube)
+    hours = pd.date_range("2026-12-01", periods=6, freq="2h")
+    segments = [Segment(hours[i], hours[i + 1]) for i in (0, 2, 4)]
+
+    class Work:  # a ZonalWork's part the queue uses; segment 1 fails its first try
+        outputs = types.SimpleNamespace(attempt=0)
+        tried: list = []
+
+        def __call__(self, segment):
+            self.tried.append((segments.index(segment), self.outputs.attempt))
+            if self.tried[-1] == (1, 1):
+                raise RuntimeError("pod died")
+            return types.SimpleNamespace(rows=3)
+
+    done = []
+    results = mean_areal_job.SegmentQueue(job, {"repo_snapshot": "S"}).run(
+        Work(), segments, done.append
+    )
+    assert kube.scaled[-1][1] == 3  # a pod a segment
+    assert job._grant("GET", "shards/plan").json()["plan"] == {"repo_snapshot": "S"}
+    assert {(segments.index(r.segment), r.attempt, r.error) for r in results} == {
+        (0, 1, None), (1, 2, None), (2, 1, None)
+    }  # fmt: skip
+    assert done == results
+    assert (1, 1) in Work.tried and (1, 2) in Work.tried
+
+
+def test_a_one_segment_run_skips_the_queue():
+    from teehr_icechunk.segments import Segment
+
+    segment = Segment(pd.Timestamp("2026-12-01"), pd.Timestamp("2026-12-01"))
+    ran = []
+
+    class Work:
+        outputs = types.SimpleNamespace(attempt=0)
+
+        def __call__(self, s):
+            ran.append(s)
+
+    queue = mean_areal_job.SegmentQueue(GrantClient("http://unused", "g"), {})
+    [result] = queue.run(Work(), [segment])
+    assert ran == [segment] and result.attempt == 0 and result.error is None

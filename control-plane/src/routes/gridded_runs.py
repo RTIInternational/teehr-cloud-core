@@ -136,6 +136,13 @@ class MeanArealRunCreate(StrictInput):
         le=1,
         description="A polygon gets no value at a step where less of its weight has data",
     )
+    segment_steps: int = Field(
+        default=365,
+        gt=0,
+        le=100_000,
+        description="Steps (along the repo's append axis) a segment computes, rounded up "
+        "to whole chunks; a run of several segments spreads them across pods",
+    )
 
     @model_validator(mode="after")
     def _window(self) -> "MeanArealRunCreate":

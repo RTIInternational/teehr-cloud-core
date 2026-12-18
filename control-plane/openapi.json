@@ -3579,6 +3579,14 @@
             "title": "Repo",
             "type": "string"
           },
+          "segment_steps": {
+            "default": 365,
+            "description": "Steps (along the repo's append axis) a segment computes, rounded up to whole chunks; a run of several segments spreads them across pods",
+            "exclusiveMinimum": 0.0,
+            "maximum": 100000.0,
+            "title": "Segment Steps",
+            "type": "integer"
+          },
           "start": {
             "description": "The window's first step (a forecast's reference_time, else value_time); without a zone, UTC",
             "format": "date-time",

@@ -10,14 +10,20 @@
   window (`start`, `end`), into a timeseries dataset whose location layer is that layer. One commit replaces the
   window's steps, so a rerun replaces rather than duplicates. It refuses weights built from polygons the layer has
   since changed, and converts the variable's unit (its `units` attribute, or `unit`) to the dataset's.
+- A mean areal run of several segments fans out across pods like an evaluation run (ADR-0017): the shard queue now
+  belongs to the job, so any job kind can use it.
 
 ### What Changed
 - `control-plane/src/routes/gridded_runs.py`, `src/models.py`, `migrations/versions/0028_gridded_runs.py`: the
   `gridded_runs` table and its routes (start, list, get, logs, cancel), mirroring runs.
-- `control-plane/src/jobs/mean_areal.py`: the mean areal job, on teehr-icechunk's zonal orchestration (one pod; its
-  segments run one after another) and teehr-core's `TimeseriesOutputs`. Each commit records its lineage (repo,
+- `control-plane/src/jobs/mean_areal.py`: the mean areal job, on teehr-icechunk's zonal orchestration and
+  teehr-core's `TimeseriesOutputs`. Each commit records its lineage (repo,
   grid, layer, weights and their snapshots). `src/jobs/reads.py`'s `CallerCatalog` gives worker processes the
   catalog as the caller.
+- `control-plane/src/models.py`, `src/shards.py`, `src/routes/job_grants.py`, `migrations/versions/0029_job_shards.py`:
+  `run_shards` becomes `job_shards` (keyed by job) and the plan moves from `runs` to `jobs`; queues of runs going
+  during the upgrade move with them. `src/jobs/mean_areal.py`'s `SegmentQueue` is teehr-icechunk's `Runner` on that
+  queue: each segment is written as its claim's attempt, so a pod that lost its claim adds nothing to the commit.
 - `control-plane/src/jobs/weights.py`, `src/jobs/repos.py`: the job reads the grid with teehr-icechunk's reader, the
   layer from the warehouse, and writes with teehr-core's `WeightsDatasets`. It opens repos with read-only credentials
   xpublish-api gives its caller (`/api/auth/icechunk-credentials`), refreshed before they expire; job pods still have
@@ -33,7 +39,9 @@
 
 ### Upgrading
 - Gridded runs need `GRIDDED_JOB_IMAGE` and `XPUBLISH_INTERNAL_URL`; without them the route answers 503.
-- teehr-core is pinned to teehr-core #50's branch commit; it moves to its main commit before merge.
+- teehr-core and teehr-icechunk are pinned to branch commits (teehr-core #50 plus segment attempts, teehr-icechunk
+  segment attempts); they move to main commits before merge.
+- Fan-out is off unless `JOB_RUN_MAX_PODS` is set, as for evaluation runs (`RUN_SHARDS_PER_POD` segments a pod).
 
 ## Unreleased (one reader for gridded repos)
 

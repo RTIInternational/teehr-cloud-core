@@ -287,6 +287,9 @@ class Job(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What every pod working the job's shards needs beyond the task (ADR-0017), e.g.
+    # a run's mode and months, the pinned snapshots, settings found in planning.
+    shard_plan: Mapped[dict | None] = mapped_column(JSON)
 
 
 class JobLog(Base):
@@ -505,9 +508,6 @@ class Run(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # What every pod working the run's shards needs beyond the task (ADR-0017): how
-    # the run goes (mode, months), the pinned snapshots, settings found in planning.
-    shard_plan: Mapped[dict | None] = mapped_column(JSON)
 
 
 class Dashboard(Base):
@@ -598,18 +598,19 @@ class GriddedRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class RunShard(Base):
-    """One shard of a run, in the queue the run's pods work (ADR-0017).
+class JobShard(Base):
+    """One shard of a job's work, in the queue its pods work (ADR-0017): an
+    evaluation run's observed keys, or a gridded run's segment.
 
     A pod claims a shard by raising ``attempt``; every later call names it, so a pod
     that lost its shard (its heartbeat lapsed and another pod took it) can't record
     it. ``outputs``: what the shard wrote (its state part, its pairs file, ...)."""
 
-    __tablename__ = "run_shards"
-    __table_args__ = (UniqueConstraint("run_id", "index"),)
+    __tablename__ = "job_shards"
+    __table_args__ = (UniqueConstraint("job_id", "index"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    run_id: Mapped[uuid.UUID] = mapped_column(_fk("runs"))
+    job_id: Mapped[uuid.UUID] = mapped_column(_fk("jobs"))
     index: Mapped[int] = mapped_column(Integer)
     keys: Mapped[list | None] = mapped_column(JSON)
     # queued | running | done | failed
