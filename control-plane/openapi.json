@@ -3388,6 +3388,14 @@
             "title": "Projects",
             "type": "array"
           },
+          "roles": {
+            "description": "The caller's realm roles, as their token carries them (for a personal token, its session's), e.g. whether they may use the hosted MCP server",
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
           "subject": {
             "title": "Subject",
             "type": "string"

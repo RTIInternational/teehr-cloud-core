@@ -54,7 +54,8 @@ data:
             "/basic-user",
             "/teehr-read-only",
             "/icechunk-read-only",
-            "/jupyter-user"
+            "/jupyter-user",
+            "/mcp-user"
           ]
         },
         {
