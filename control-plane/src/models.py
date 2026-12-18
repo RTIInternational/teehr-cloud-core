@@ -567,6 +567,37 @@ class LayerTiles(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class GriddedRun(Base):
+    """A run over gridded data (ADR-0021): a layer's weights on a repo's grid, done by a
+    job as its caller, reading the repo with credentials xpublish-api gives the caller.
+
+    ``task`` is what the job works from, fixed when the run starts (the repo, the layer,
+    the method); ``result``: the dataset written, its rows and snapshots."""
+
+    __tablename__ = "gridded_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(_fk("projects"), index=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(f"{SCHEMA}.jobs.id", ondelete="SET NULL")
+    )
+    # The job's kind: weights.
+    kind: Mapped[str] = mapped_column(String(32))
+    # A JobStatus value.
+    status: Mapped[str] = mapped_column(String(16))
+    task: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class RunShard(Base):
     """One shard of a run, in the queue the run's pods work (ADR-0017).
 

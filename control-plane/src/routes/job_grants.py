@@ -51,6 +51,7 @@ from src.jobs import DRAIN, by_grant, end
 from src.kube import Kube, KubeError, get_kube
 from src.models import (
     Dataset,
+    GriddedRun,
     Job,
     JobStatus,
     LayerTiles,
@@ -59,6 +60,7 @@ from src.models import (
     Upload,
     UploadStatus,
 )
+from src.routes.datasets import _weights
 from src.routes.projects import SessionDep, SettingsDep
 from src.schemas import DatasetColumn
 from src.staging import Staging, get_staging, get_tiles
@@ -99,6 +101,10 @@ def _tiles_build(session: Session, job: Job) -> LayerTiles | None:
 
 def _run(session: Session, job: Job) -> Run | None:
     return session.scalar(select(Run).where(Run.job_id == job.id))
+
+
+def _gridded(session: Session, job: Job) -> GriddedRun | None:
+    return session.scalar(select(GriddedRun).where(GriddedRun.job_id == job.id))
 
 
 @router.post("/token")
@@ -146,6 +152,9 @@ def task(
     run = _run(session, job)
     if job.kind == "run" and run is not None:
         body["run"] = {"id": str(run.id), **(run.task or {})}
+    gridded = _gridded(session, job)
+    if gridded is not None:
+        body[gridded.kind] = {"id": str(gridded.id), **gridded.task}
     if job.kind == "tiles" and build is not None:
         layer = session.get(Dataset, build.dataset_id)
         if tiles is None or layer is None:
@@ -180,6 +189,8 @@ def task(
             run.status, run.started_at = JobStatus.RUNNING.value, now
         if build is not None:
             build.status = JobStatus.RUNNING.value
+        if gridded is not None:
+            gridded.status, gridded.started_at = JobStatus.RUNNING.value, now
         session.commit()
     return body
 
@@ -257,6 +268,11 @@ def finish(
             body.error,
             job.finished_at,
         )
+    gridded = _gridded(session, job)
+    if gridded is not None:
+        gridded.status = job.status.value
+        gridded.result, gridded.error = body.result, body.error
+        gridded.finished_at = job.finished_at
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -370,8 +386,8 @@ class WriteReport(WriteReportIn):
 
 
 def _job_datasets(session: Session, job: Job) -> set[str]:
-    """The datasets a job writes: its run's tables, or its upload's dataset (and
-    that dataset's series table, for a timeseries)."""
+    """The datasets a job writes: its run's tables, its upload's dataset (and that
+    dataset's series table, for a timeseries), or its layer's weights datasets."""
     if job.kind == "run":
         run = _run(session, job)
         if run is not None and run.task:
@@ -388,6 +404,12 @@ def _job_datasets(session: Session, job: Job) -> set[str]:
             )
             series = record and (record.properties or {}).get("series_table")
             return {name, series} - {None}
+    if job.kind == "weights":
+        gridded = _gridded(session, job)
+        if gridded is not None:
+            project = session.get(Project, job.project_id)
+            layer = gridded.task["layer"]["ref"]
+            return {d.name for d in _weights(session, project, layer)}
     return set()
 
 

@@ -18,6 +18,7 @@ from src.jobs.load import GrantClient, LoadFailed, load_upload
 from src.jobs.logship import ship_logs
 from src.jobs.run import run_evaluation, work_shards
 from src.jobs.tiles import build_tiles
+from src.jobs.weights import build_weights
 
 log = logging.getLogger("src.jobs")
 
@@ -50,6 +51,8 @@ def run(job_id: str) -> int:
             result = run_evaluation(client, task)
         elif task["kind"] == "tiles":
             result = build_tiles(client, task)
+        elif task["kind"] == "weights":
+            result = build_weights(client, task)
         elif task["kind"] == "drain":
             # Its last ask ends it (src/drain.py): its logs go before each ask, and
             # the finish below is refused, harmlessly.
