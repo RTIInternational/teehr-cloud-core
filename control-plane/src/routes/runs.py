@@ -25,7 +25,7 @@ from teehr_core.spec import load_spec
 from src.auth import Identity
 from src.config import Settings
 from src.errors import problem
-from src.evaluations import SpecProblems, plan
+from src.evaluations import EVALUATION, SpecProblems, plan
 from src.formats import ARROW_STREAM, PARQUET
 from src.geometry import GEOJSON
 from src.kube import Kube, get_kube
@@ -195,7 +195,7 @@ def list_project_runs(
     """The project's runs of every evaluation, newest first. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
     where = [Run.status.in_([s.value for s in status_])] if status_ else []
-    runs = latest_runs(session, kube, Run, project, before, limit, *where)
+    runs = latest_runs(session, kube, project, (EVALUATION,), before, limit, *where)
     return [run_out(r) for r in runs]
 
 
@@ -216,7 +216,7 @@ def get_run(
     """A run's status and, once it has succeeded, where its results are. Needs the
     read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    return run_out(find_run(session, kube, Run, project, run_id))
+    return run_out(find_run(session, kube, project, run_id, (EVALUATION,)))
 
 
 @router.get(
@@ -313,7 +313,7 @@ def _succeeded(
 ) -> tuple[Project, Run, str]:
     """A succeeded run the caller may read, and its results dataset (409 before)."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = find_run(session, kube, Run, project, run_id)
+    run = find_run(session, kube, project, run_id, (EVALUATION,))
     dataset = (run.task or {}).get("results_dataset")
     if run.status != "succeeded" or not dataset:
         raise HTTPException(
@@ -396,7 +396,7 @@ def read_run_logs(
     ``ended``. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
     return run_logs(
-        session, find_run(session, kube, Run, project, run_id), after, limit
+        session, find_run(session, kube, project, run_id, (EVALUATION,)), after, limit
     )
 
 
@@ -417,6 +417,6 @@ def cancel_run(
     """Stop a run that's queued or running. Its tables keep what an earlier run
     wrote (a run replaces them only as it finishes). Needs the write role."""
     project, _ = _authorize(session, name, identity, settings, Role.WRITE)
-    run = find_run(session, kube, Run, project, run_id)
+    run = find_run(session, kube, project, run_id, (EVALUATION,))
     stop_run(session, kube, run)
     return run_out(run)

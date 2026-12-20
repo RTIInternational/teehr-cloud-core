@@ -44,6 +44,9 @@ from src import refs
 from src.domains import visible
 from src.models import Period, Project, Unit, Variable
 
+#: An evaluation run's kind (``runs.kind``).
+EVALUATION = "evaluation"
+
 
 @dataclass
 class SpecProblems(Exception):

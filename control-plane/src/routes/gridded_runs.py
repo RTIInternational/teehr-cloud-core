@@ -6,6 +6,8 @@ A mean areal run averages a repo variable over a layer's polygons with those wei
 for the written steps in a window, into a timeseries dataset keyed by the layer (the
 window's steps replaced in one commit). The job reads the repo with read-only
 credentials xpublish-api gives the caller, so only repos they may read can be used.
+Gridded runs are rows of ``runs`` (kind ``weights`` or ``mean_areal``), like evaluation
+runs; these routes keep to those kinds.
 
 - ``POST /v1/projects/{name}/gridded-runs`` starts one (write role); 202.
 - ``GET …/gridded-runs`` lists the project's, newest first; ``GET …/{id}`` follows one;
@@ -24,8 +26,8 @@ from sqlalchemy.orm import Session
 from src.dataset_types import TIMESERIES
 from src.delegation import Delegation, Sealer, get_delegation, get_sealer
 from src.errors import APIError
-from src.kube import Kube, get_kube
-from src.models import Dataset, GriddedRun, Project, Role
+from src.kube import GRIDDED, Kube, get_kube
+from src.models import Dataset, Project, Role, Run
 from src.refs import qualify
 from src.routes.datasets import _authorize_dataset_op, _layer, _weights
 from src.routes.jobs import (
@@ -177,7 +179,7 @@ class GriddedRunOut(BaseModel):
     finished_at: datetime | None
 
 
-def _out(run: GriddedRun) -> GriddedRunOut:
+def _out(run: Run) -> GriddedRunOut:
     """The run, with its task's datasets as references."""
     out = GriddedRunOut.model_validate(run)
     task = dict(run.task)
@@ -229,7 +231,7 @@ def start_gridded_run(
     job = start_caller_job(
         session, settings, kube, delegation, sealer, identity, project, body.kind, "run"
     )
-    run = GriddedRun(
+    run = Run(
         project_id=project.id,
         job_id=job.id,
         kind=body.kind,
@@ -332,7 +334,7 @@ def list_gridded_runs(
 ) -> list[GriddedRunOut]:
     """The project's gridded runs, newest first. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    runs = latest_runs(session, kube, GriddedRun, project, before, limit)
+    runs = latest_runs(session, kube, project, GRIDDED, before, limit)
     return [_out(r) for r in runs]
 
 
@@ -353,7 +355,7 @@ def get_gridded_run(
     """A gridded run's status and, once it has succeeded, what it wrote. Needs the
     read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    return _out(find_run(session, kube, GriddedRun, project, run_id))
+    return _out(find_run(session, kube, project, run_id, GRIDDED))
 
 
 @router.get(
@@ -377,7 +379,7 @@ def read_gridded_run_logs(
     """A gridded run's log, oldest first. Poll with ``after`` (the last line's ``id``)
     until ``ended``. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = find_run(session, kube, GriddedRun, project, run_id)
+    run = find_run(session, kube, project, run_id, GRIDDED)
     return run_logs(session, run, after, limit)
 
 
@@ -398,6 +400,6 @@ def cancel_gridded_run(
     """Stop a gridded run that's queued or running; what it would have written isn't
     (a run commits once, at its end). Needs the write role."""
     project, _ = _authorize(session, name, identity, settings, Role.WRITE)
-    run = find_run(session, kube, GriddedRun, project, run_id)
+    run = find_run(session, kube, project, run_id, GRIDDED)
     stop_run(session, kube, run)
     return _out(run)

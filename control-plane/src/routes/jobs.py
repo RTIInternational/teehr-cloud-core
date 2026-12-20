@@ -1,10 +1,10 @@
 """What routes that start and follow jobs share: starting one as the caller, and the
-runs (evaluation and gridded) a job does."""
+runs a job does (each route follows its own kinds of run)."""
 
 import contextlib
 import uuid
+from collections.abc import Collection
 from datetime import datetime
-from typing import TypeVar
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -18,7 +18,7 @@ from src.delegation import Delegation, DelegationError, Sealer
 from src.errors import APIError
 from src.jobs import ACTIVE, JobRefused, cancel, reconcile, start_job
 from src.kube import Kube, KubeError
-from src.models import GriddedRun, Job, Project, Role, Run
+from src.models import Job, Project, Role, Run
 from src.routes.datasets import TOKEN_REFRESH
 from src.schemas import LogsOut
 
@@ -98,11 +98,8 @@ def commit_with_job(session: Session, kube: Kube, job: Job) -> None:
 
 # --- runs ---------------------------------------------------------------------
 
-AnyRun = Run | GriddedRun
-R = TypeVar("R", Run, GriddedRun)
 
-
-def sync(session: Session, kube: Kube | None, run: AnyRun) -> None:
+def sync(session: Session, kube: Kube | None, run: Run) -> None:
     """Bring a run up to date with its job (fail it if its pod died unreported)."""
     job = session.get(Job, run.job_id) if run.job_id else None
     if job is None:
@@ -117,13 +114,14 @@ def sync(session: Session, kube: Kube | None, run: AnyRun) -> None:
 def find_run(
     session: Session,
     kube: Kube | None,
-    model: type[R],
     project: Project,
     run_id: uuid.UUID,
-) -> R:
-    """The project's run, up to date with its job; 404 if it has none by that id."""
-    run = session.get(model, run_id)
-    if run is None or run.project_id != project.id:
+    kinds: Collection[str],
+) -> Run:
+    """The project's run of one of ``kinds``, up to date with its job; 404 if it has
+    none by that id."""
+    run = session.get(Run, run_id)
+    if run is None or run.project_id != project.id or run.kind not in kinds:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Run not found")
     sync(session, kube, run)
     return run
@@ -132,29 +130,30 @@ def find_run(
 def latest_runs(
     session: Session,
     kube: Kube | None,
-    model: type[R],
     project: Project,
+    kinds: Collection[str],
     before: datetime | None,
     limit: int,
     *where,
-) -> list[R]:
-    """The project's runs (that ``where`` keeps), newest first, a page at a time."""
-    query = select(model).where(model.project_id == project.id, *where)
+) -> list[Run]:
+    """The project's runs of ``kinds`` (that ``where`` keeps), newest first, a page
+    at a time."""
+    query = select(Run).where(Run.project_id == project.id, Run.kind.in_(kinds), *where)
     if before is not None:
-        query = query.where(model.created_at < before)
-    runs = session.scalars(query.order_by(model.created_at.desc()).limit(limit)).all()
+        query = query.where(Run.created_at < before)
+    runs = session.scalars(query.order_by(Run.created_at.desc()).limit(limit)).all()
     for run in runs:
         if run.status in ACTIVE_STATUS:  # finished runs don't change
             sync(session, kube, run)
     return list(runs)
 
 
-def run_logs(session: Session, run: AnyRun, after: int | None, limit: int) -> LogsOut:
+def run_logs(session: Session, run: Run, after: int | None, limit: int) -> LogsOut:
     lines = job_logs.read(session, run.job_id, after, limit) if run.job_id else []
     return LogsOut(lines=lines, ended=run.status not in ACTIVE_STATUS)
 
 
-def stop_run(session: Session, kube: Kube | None, run: AnyRun) -> None:
+def stop_run(session: Session, kube: Kube | None, run: Run) -> None:
     """Cancel a queued or running run's job: 409 if it isn't going, 503 without jobs."""
     job = session.get(Job, run.job_id) if run.job_id else None
     if job is None or job.status not in ACTIVE:

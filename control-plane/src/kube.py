@@ -26,7 +26,8 @@ import httpx
 from src.config import Settings, get_settings
 
 _SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-#: Job kinds that read Icechunk repos, run from the gridded image (ADR-0021).
+#: Gridded run kinds (ADR-0021): their jobs read Icechunk repos, from the gridded
+#: image.
 GRIDDED = frozenset({"weights", "mean_areal"})
 
 

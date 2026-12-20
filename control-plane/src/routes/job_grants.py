@@ -48,10 +48,9 @@ from src.delegation import (
 )
 from src.errors import APIError
 from src.jobs import DRAIN, by_grant, end
-from src.kube import Kube, KubeError, get_kube
+from src.kube import GRIDDED, Kube, KubeError, get_kube
 from src.models import (
     Dataset,
-    GriddedRun,
     Job,
     JobStatus,
     LayerTiles,
@@ -103,10 +102,6 @@ def _run(session: Session, job: Job) -> Run | None:
     return session.scalar(select(Run).where(Run.job_id == job.id))
 
 
-def _gridded(session: Session, job: Job) -> GriddedRun | None:
-    return session.scalar(select(GriddedRun).where(GriddedRun.job_id == job.id))
-
-
 @router.post("/token")
 def token(
     job: JobDep,
@@ -152,9 +147,8 @@ def task(
     run = _run(session, job)
     if job.kind == "run" and run is not None:
         body["run"] = {"id": str(run.id), **(run.task or {})}
-    gridded = _gridded(session, job)
-    if gridded is not None:
-        body[gridded.kind] = {"id": str(gridded.id), **gridded.task}
+    if run is not None and run.kind in GRIDDED:
+        body[run.kind] = {"id": str(run.id), **run.task}
     if job.kind == "tiles" and build is not None:
         layer = session.get(Dataset, build.dataset_id)
         if tiles is None or layer is None:
@@ -189,8 +183,6 @@ def task(
             run.status, run.started_at = JobStatus.RUNNING.value, now
         if build is not None:
             build.status = JobStatus.RUNNING.value
-        if gridded is not None:
-            gridded.status, gridded.started_at = JobStatus.RUNNING.value, now
         session.commit()
     return body
 
@@ -256,7 +248,7 @@ def finish(
         )
         upload.finished_at = job.finished_at
     run = _run(session, job)
-    if run is not None and staging is not None:
+    if job.kind == "run" and run is not None and staging is not None:
         try:
             staging.delete_prefix(_work_prefix(run))
         except Exception:  # noqa: BLE001 - leftovers don't change the outcome
@@ -268,11 +260,6 @@ def finish(
             body.error,
             job.finished_at,
         )
-    gridded = _gridded(session, job)
-    if gridded is not None:
-        gridded.status = job.status.value
-        gridded.result, gridded.error = body.result, body.error
-        gridded.finished_at = job.finished_at
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -406,15 +393,15 @@ def _job_datasets(session: Session, job: Job) -> set[str]:
             series = record and (record.properties or {}).get("series_table")
             return {name, series} - {None}
     if job.kind == "weights":
-        gridded = _gridded(session, job)
-        if gridded is not None:
+        run = _run(session, job)
+        if run is not None:
             project = session.get(Project, job.project_id)
-            layer = gridded.task["layer"]["ref"]
+            layer = run.task["layer"]["ref"]
             return {d.name for d in _weights(session, project, layer)}
     if job.kind == "mean_areal":
-        gridded = _gridded(session, job)
-        if gridded is not None:
-            return {gridded.task["dataset"]}
+        run = _run(session, job)
+        if run is not None:
+            return {run.task["dataset"]}
     return set()
 
 

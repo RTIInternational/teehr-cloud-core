@@ -14,11 +14,12 @@
   belongs to the job, so any job kind can use it.
 
 ### What Changed
-- `control-plane/src/routes/gridded_runs.py`, `src/models.py`, `migrations/versions/0028_gridded_runs.py`: the
-  `gridded_runs` table and its routes (start, list, get, logs, cancel), mirroring runs.
+- `control-plane/src/routes/gridded_runs.py`, `src/models.py`, `migrations/versions/0028_run_kinds.py`: gridded
+  runs' routes (start, list, get, logs, cancel), mirroring runs. Every run is a row of `runs`, which gains a `kind`
+  (`evaluation`, `weights`, `mean_areal`); `/runs` keeps to evaluation runs and `/gridded-runs` to gridded ones.
 - `control-plane/src/routes/jobs.py`: what routes that start jobs share (the token's role check, starting the job
   as the caller, deleting it if its row isn't saved), used by evaluation runs, uploads, tiles and gridded runs; and
-  what evaluation and gridded runs share (sync with the job, get, list, logs, cancel). The token message now points
+  what runs share (sync with the job, get, list, logs, cancel), for the kinds a route asks for. The token message now points
   to `/provision` everywhere, and tiles builds delete their job if the build isn't saved.
 - `control-plane/src/jobs/mean_areal.py`: the mean areal job, on teehr-icechunk's zonal orchestration and
   teehr-core's `TimeseriesOutputs`. Each commit records its lineage (repo,

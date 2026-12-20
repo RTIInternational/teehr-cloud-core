@@ -127,6 +127,18 @@ def test_cancel_stops_its_job(client, tables, gridded):  # noqa: F811
     assert kube.deleted
 
 
+def test_gridded_runs_stay_off_the_evaluation_routes(client, tables, gridded):  # noqa: F811
+    """Evaluation and gridded runs share the runs table; each route keeps to its kinds."""
+    layer(client, name="basins")
+    run = start(client).json()
+    evaluation_runs = "/v1/projects/flood/runs"
+    assert client.get(evaluation_runs, headers=ALICE).json() == []
+    assert (
+        client.get(f"{evaluation_runs}/{run['id']}", headers=ALICE).status_code == 404
+    )
+    assert [r["id"] for r in client.get(RUNS, headers=ALICE).json()] == [run["id"]]
+
+
 def test_grid_name_must_match_the_repo():
     assert weights_job._grid_name("hawaii", None) == "hawaii"
     assert weights_job._grid_name(None, "hawaii") == "hawaii"

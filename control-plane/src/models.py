@@ -479,16 +479,22 @@ class EvaluationVersion(Base):
 
 
 class Run(Base):
-    """A run of an evaluation version, done by a job as its caller (Phase 5).
+    """A run, done by a job as its caller: of an evaluation version (Phase 5), or over
+    gridded data (ADR-0021: a layer's weights on a repo's grid, or its mean areal
+    values from a repo).
 
-    ``task`` is what the job works from, fixed when the run starts: the spec, the
-    datasets it resolved to and the registries (``evaluations.manifest``), and the
-    results table. ``result``: rows written, input snapshots, engine version."""
+    ``task`` is what the job works from, fixed when the run starts: for an evaluation,
+    the spec, the datasets it resolved to and the registries (``evaluations.manifest``)
+    and the results table; for a gridded run, e.g. the repo, the layer and the method
+    or variable. ``result``: what it wrote (rows, input snapshots, engine version)."""
 
     __tablename__ = "runs"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    project_id: Mapped[uuid.UUID] = mapped_column(_fk("projects"))
+    project_id: Mapped[uuid.UUID] = mapped_column(_fk("projects"), index=True)
+    # What it runs: evaluation, weights or mean_areal; each owner names its kinds.
+    kind: Mapped[str] = mapped_column(String(32))
+    # An evaluation run's version.
     evaluation_version_id: Mapped[uuid.UUID | None] = mapped_column(
         _fk("evaluation_versions")
     )
@@ -564,39 +570,6 @@ class LayerTiles(Base):
         default=lambda: datetime.now(UTC),
         server_default=func.now(),
     )
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-
-class GriddedRun(Base):
-    """A run over gridded data (ADR-0021): a layer's weights on a repo's grid, or its mean
-    areal values from a repo, done by a job as its caller, reading the repo with
-    credentials xpublish-api gives the caller.
-
-    ``task`` is what the job works from, fixed when the run starts (e.g. the repo, the
-    layer, the method or variable); ``result``: the dataset written, its rows and
-    snapshots."""
-
-    __tablename__ = "gridded_runs"
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    project_id: Mapped[uuid.UUID] = mapped_column(_fk("projects"), index=True)
-    job_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey(f"{SCHEMA}.jobs.id", ondelete="SET NULL")
-    )
-    # The job's kind: weights or mean_areal.
-    kind: Mapped[str] = mapped_column(String(32))
-    # A JobStatus value.
-    status: Mapped[str] = mapped_column(String(16))
-    task: Mapped[dict] = mapped_column(JSON)
-    result: Mapped[dict | None] = mapped_column(JSON)
-    error: Mapped[str | None] = mapped_column(Text)
-    created_by: Mapped[str] = mapped_column(String(255))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        default=lambda: datetime.now(UTC),
-        server_default=func.now(),
-    )
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

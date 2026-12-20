@@ -33,7 +33,7 @@ from src.delegation import (
     get_sealer,
 )
 from src.errors import APIError, problem
-from src.evaluations import SpecProblems, plan, spec_hash
+from src.evaluations import EVALUATION, SpecProblems, plan, spec_hash
 from src.incremental import decide
 from src.jobs.run import keeps_state
 from src.kube import Kube, get_kube
@@ -559,6 +559,7 @@ def start_run(
     )
     run = Run(
         project_id=project.id,
+        kind=EVALUATION,
         evaluation_version_id=version.id,
         job_id=job.id,
         status=job.status.value,
