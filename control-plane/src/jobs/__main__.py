@@ -16,10 +16,8 @@ import httpx
 from src.jobs.drain import drain
 from src.jobs.load import GrantClient, LoadFailed, load_upload
 from src.jobs.logship import ship_logs
-from src.jobs.mean_areal import mean_areal, work_segments
 from src.jobs.run import run_evaluation, work_shards
 from src.jobs.tiles import build_tiles
-from src.jobs.weights import build_weights
 
 log = logging.getLogger("src.jobs")
 
@@ -39,6 +37,8 @@ def run(job_id: str) -> int:
             if task["kind"] == "run":
                 work_shards(client, task)
             else:
+                from src.jobs.mean_areal import work_segments
+
                 work_segments(client, task)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 401:
@@ -55,9 +55,15 @@ def run(job_id: str) -> int:
             result = run_evaluation(client, task)
         elif task["kind"] == "tiles":
             result = build_tiles(client, task)
+        # Gridded jobs' modules need the gridded image's packages (pandas,
+        # teehr-icechunk), so only that image imports them.
         elif task["kind"] == "weights":
+            from src.jobs.weights import build_weights
+
             result = build_weights(client, task)
         elif task["kind"] == "mean_areal":
+            from src.jobs.mean_areal import mean_areal
+
             result = mean_areal(client, task)
         elif task["kind"] == "drain":
             # Its last ask ends it (src/drain.py): its logs go before each ask, and

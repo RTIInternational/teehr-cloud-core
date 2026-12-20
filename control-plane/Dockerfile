@@ -36,7 +36,7 @@ ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
 
 # Fail the build if a runtime library a wheel needs is missing.
-RUN python -c "import src.main" && tippecanoe --version \
+RUN python -c "import src.main, src.jobs.__main__" && tippecanoe --version \
     && if [ -n "${GRIDDED}" ]; then python -c "import teehr_icechunk.zonal, src.jobs.weights"; fi
 
 EXPOSE 8000
