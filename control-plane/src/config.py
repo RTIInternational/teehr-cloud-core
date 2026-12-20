@@ -137,10 +137,10 @@ class Settings:
     # share nodes with the platform's services. Empty: any untainted node.
     job_node_selector: tuple[tuple[str, str], ...] = ()
     job_tolerations: tuple[tuple[str, str | None, str | None], ...] = ()
-    # Gridded jobs (weights; ADR-0021) run a second image: the control plane's plus
-    # teehr-icechunk's gridded extras. They read Icechunk repos with credentials
-    # xpublish-api gives the caller (at its in-cluster URL). None = gridded runs
-    # disabled.
+    # Gridded jobs (weights, mean areal; ADR-0021) run a second image: the control
+    # plane's plus teehr-icechunk's gridded extras. They read Icechunk repos with
+    # credentials xpublish-api gives the caller (at its in-cluster URL). None =
+    # gridded runs disabled.
     gridded_job_image: str | None = None
     xpublish_internal_url: str | None = None
     # Local S3 has no STS (KinD): gridded jobs read repos with the keys in this secret

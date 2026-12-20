@@ -568,11 +568,13 @@ class LayerTiles(Base):
 
 
 class GriddedRun(Base):
-    """A run over gridded data (ADR-0021): a layer's weights on a repo's grid, done by a
-    job as its caller, reading the repo with credentials xpublish-api gives the caller.
+    """A run over gridded data (ADR-0021): a layer's weights on a repo's grid, or its mean
+    areal values from a repo, done by a job as its caller, reading the repo with
+    credentials xpublish-api gives the caller.
 
-    ``task`` is what the job works from, fixed when the run starts (the repo, the layer,
-    the method); ``result``: the dataset written, its rows and snapshots."""
+    ``task`` is what the job works from, fixed when the run starts (e.g. the repo, the
+    layer, the method or variable); ``result``: the dataset written, its rows and
+    snapshots."""
 
     __tablename__ = "gridded_runs"
 
@@ -581,7 +583,7 @@ class GriddedRun(Base):
     job_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(f"{SCHEMA}.jobs.id", ondelete="SET NULL")
     )
-    # The job's kind: weights.
+    # The job's kind: weights or mean_areal.
     kind: Mapped[str] = mapped_column(String(32))
     # A JobStatus value.
     status: Mapped[str] = mapped_column(String(16))
