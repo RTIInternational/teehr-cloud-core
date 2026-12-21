@@ -77,7 +77,7 @@ data:
   # Gridded runs (weights): jobs from the gridded image, reading Icechunk repos with
   # credentials xpublish-api gives their caller. Local S3 has no STS, so on local they
   # read with local-s3-secrets' keys.
-  GRIDDED_JOB_IMAGE: "${actions.build.teehr-control-plane-gridded.outputs.deploymentImageId}"
+  GRIDDED_JOB_IMAGE: "${actions.build.teehr-control-plane-icechunk.outputs.deploymentImageId}"
   XPUBLISH_INTERNAL_URL: "http://xpublish-api:8000"
   GRIDDED_STORAGE_SECRET: "${environment.name == 'local' ? 'local-s3-secrets' : ''}"
   GRIDDED_STORAGE_ENDPOINT: "${environment.name == 'local' ? var.polaris.catalogS3Endpoint : ''}"

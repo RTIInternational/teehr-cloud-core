@@ -18,10 +18,10 @@ disabled: ${environment.name == 'remote' && !(var.controlPlane.enabled || false)
 
 ---
 
-# The same image plus teehr-icechunk: gridded runs' jobs (weights) read Icechunk repos.
+# The same image plus teehr-icechunk: gridded runs' jobs (weights, mean areal) read Icechunk repos.
 kind: Build
 type: container
-name: teehr-control-plane-gridded
+name: teehr-control-plane-icechunk
 
 spec:
   dockerfile: Dockerfile
@@ -45,7 +45,7 @@ disabled: ${environment.name == 'remote' && !(var.controlPlane.enabled || false)
 
 dependencies:
   - build.teehr-control-plane
-  - build.teehr-control-plane-gridded
+  - build.teehr-control-plane-icechunk
   - deploy.secrets
   - deploy.app-database
   - deploy.keycloak-bootstrap

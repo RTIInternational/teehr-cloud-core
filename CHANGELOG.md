@@ -65,7 +65,7 @@
   import-linter contracts for the module boundaries: the platform imports no module, and modules don't import each
   other.
 - `control-plane/Dockerfile`, `garden.yaml`: the image is built a second time with `GRIDDED=1` (the `gridded` extra:
-  teehr-icechunk), as `teehr-control-plane-gridded`, which gridded jobs run from (`GRIDDED_JOB_IMAGE`).
+  teehr-icechunk), as `teehr-control-plane-icechunk`, which gridded jobs run from (`GRIDDED_JOB_IMAGE`).
 - `xpublish-api/manifests/configmap.yaml.tpl`: accepts tokens for `teehr-control-plane-jobs`.
 
 ### Why

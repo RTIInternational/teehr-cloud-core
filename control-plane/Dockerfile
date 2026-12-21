@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tippecanoe \
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir .
 
-# Built twice (garden.yaml): teehr-control-plane, and teehr-control-plane-gridded
+# Built twice (garden.yaml): teehr-control-plane, and teehr-control-plane-icechunk
 # (GRIDDED=1) with teehr-icechunk for gridded runs (weights, mean areal). libexpat1
 # is a runtime library the rasterio wheel needs.
 ARG GRIDDED=
