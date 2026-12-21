@@ -8,11 +8,12 @@ window's steps replaced in one commit). The job reads the repo with read-only
 credentials xpublish-api gives the caller, so only repos they may read can be used.
 Gridded runs are rows of ``runs`` (kind ``weights`` or ``mean_areal``), started with
 ``POST /v1/projects/{name}/runs`` and followed like every run (src.routes.runs); this
-module checks what they're asked and starts their jobs.
+module checks what they're asked and starts their jobs, which run from the gridded
+image (:data:`MODULE`, ADR-0028).
 """
 
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Any, Literal
 
 from fastapi import HTTPException, status
 from pydantic import Field, field_validator, model_validator
@@ -25,10 +26,11 @@ from src.dataset_types import TIMESERIES
 from src.delegation import Delegation, Sealer
 from src.errors import APIError
 from src.kube import Kube
-from src.models import Dataset, Project, Run
+from src.models import Dataset, Job, Project, Run
 from src.refs import qualify
+from src.registry import JobKind, Module, RunKind
 from src.routes.datasets import find_layer, find_weights
-from src.routes.jobs import commit_with_job, start_caller_job
+from src.routes.jobs import RunRecord, commit_with_job, start_caller_job
 from src.schemas import DATASET_REF_PATTERN, PROJECT_NAME_PATTERN, StrictInput
 
 REPO_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,199}$"
@@ -129,11 +131,6 @@ class MeanArealRunCreate(StrictInput):
         if self.end < self.start:
             raise ValueError("end is before start")
         return self
-
-
-GriddedRunCreate = Annotated[
-    WeightsRunCreate | MeanArealRunCreate, Field(discriminator="kind")
-]
 
 
 def shown_task(task: dict) -> dict:
@@ -255,3 +252,81 @@ def _mean_areal_task(
         },
         "weights": list(weights.values()),
     }
+
+
+# --- what the module adds (ADR-0028) ----------------------------------------------
+
+
+class GriddedRuns(RunRecord):
+    """A gridded run's job writes its layer's weights datasets, or its mean areal
+    dataset."""
+
+    def writes(self, session: Session, job: Job, run: Any) -> set[str]:
+        if run is None:
+            return set()
+        if job.kind == "mean_areal":
+            return {run.task["dataset"]}
+        project = session.get(Project, job.project_id)
+        return {
+            d.name for d in find_weights(session, project, run.task["layer"]["ref"])
+        }
+
+
+def _env(settings: Settings) -> list[dict[str, Any]]:
+    """What a gridded job needs to read repos: xpublish-api, which gives the caller's
+    credentials; on local S3 (no STS) the keys and endpoint notebooks use there."""
+    env: list[dict[str, Any]] = [
+        {"name": "XPUBLISH_INTERNAL_URL", "value": settings.xpublish_internal_url or ""}
+    ]
+    if settings.gridded_storage_endpoint:
+        env.append(
+            {
+                "name": "GRIDDED_STORAGE_ENDPOINT",
+                "value": settings.gridded_storage_endpoint,
+            }
+        )
+    if settings.gridded_storage_secret:
+        env += [
+            {
+                "name": name,
+                "valueFrom": {
+                    "secretKeyRef": {
+                        "name": settings.gridded_storage_secret,
+                        "key": key,
+                    }
+                },
+            }
+            for name, key in (
+                ("AWS_ACCESS_KEY_ID", "accesskey"),
+                ("AWS_SECRET_ACCESS_KEY", "secretkey"),
+            )
+        ]
+    return env
+
+
+def _job_kind(name: str, entry: str, worker: str | None = None) -> JobKind:
+    return JobKind(
+        name, entry=entry, worker=worker, record=GriddedRuns(), sharded=bool(worker),
+        image=lambda settings: settings.gridded_job_image, env=_env,
+    )  # fmt: skip
+
+
+def _shown(run: Run) -> dict:
+    return {"task": shown_task(run.task)}
+
+
+MODULE = Module(
+    "gridded",
+    job_kinds=(
+        _job_kind("weights", "src.jobs.weights:build_weights"),
+        _job_kind(
+            "mean_areal",
+            "src.jobs.mean_areal:mean_areal",
+            worker="src.jobs.mean_areal:work_segments",
+        ),
+    ),  # fmt: skip
+    run_kinds=(
+        RunKind("weights", shown=_shown, body=WeightsRunCreate, start=start),
+        RunKind("mean_areal", shown=_shown, body=MeanArealRunCreate, start=start),
+    ),
+)

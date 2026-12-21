@@ -1,10 +1,11 @@
 """What routes that start and follow jobs share: starting one as the caller, and the
-runs a job does (each route follows its own kinds of run)."""
+runs a job does (``runs`` rows of every kind, :class:`RunRecord`)."""
 
 import contextlib
 import uuid
 from collections.abc import Collection
 from datetime import datetime
+from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -18,7 +19,8 @@ from src.delegation import Delegation, DelegationError, Sealer
 from src.errors import APIError
 from src.jobs import ACTIVE, JobRefused, cancel, reconcile, start_job
 from src.kube import Kube, KubeError
-from src.models import Job, Project, Role, Run
+from src.models import Job, JobStatus, Project, Role, Run
+from src.registry import GrantContext, JobRecord, Outcome
 from src.routes.datasets import TOKEN_REFRESH
 from src.schemas import LogsOut
 
@@ -97,6 +99,27 @@ def commit_with_job(session: Session, kube: Kube, job: Job) -> None:
 
 
 # --- runs ---------------------------------------------------------------------
+
+
+class RunRecord(JobRecord):
+    """A run kind's job keeps its ``runs`` row current; its task is the run's,
+    under the job's kind."""
+
+    def find(self, session: Session, job: Job) -> Run | None:
+        return session.scalar(select(Run).where(Run.job_id == job.id))
+
+    def task(self, ctx: GrantContext, job: Job, run: Any) -> dict:
+        return {job.kind: {"id": str(run.id), **(run.task or {})}} if run else {}
+
+    def started(self, run: Any, now: datetime) -> None:
+        if run is not None:
+            run.status, run.started_at = JobStatus.RUNNING.value, now
+
+    def finished(self, ctx: GrantContext, job: Job, run: Any, outcome: Outcome) -> None:
+        if run is not None:
+            run.status = job.status.value
+            run.result, run.error = outcome.result, outcome.error
+            run.finished_at = job.finished_at
 
 
 def sync(session: Session, kube: Kube | None, run: Run) -> None:

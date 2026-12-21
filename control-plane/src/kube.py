@@ -1,8 +1,8 @@
 """Kubernetes Jobs the control plane starts (ADR-0014; as VeriRace's runs/jobs.py).
 
 A job runs in its own pod, ``python -m src.jobs run <job id>``, from the control
-plane's image; a gridded job (:data:`GRIDDED`) from the gridded image, the same plus
-teehr-icechunk. The control plane creates it through the cluster's REST API with its
+plane's image, or the image its kind names (``src.registry``; e.g. the gridded
+image, the same plus teehr-icechunk), with the environment its kind adds. The control plane creates it through the cluster's REST API with its
 own service account, which may only manage Jobs (and read their pods) in its
 namespace (manifests/rbac.yaml). Job pods get no Kubernetes token, and no
 credentials but their job grant.
@@ -24,11 +24,9 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from src.config import Settings, get_settings
+from src.registry import job_kind
 
 _SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-#: Gridded run kinds (ADR-0021): their jobs read Icechunk repos, from the gridded
-#: image.
-GRIDDED = frozenset({"weights", "mean_areal"})
 
 
 class KubeError(Exception):
@@ -106,38 +104,6 @@ def _size(settings: Settings, kind: str) -> JobSize:
     )
 
 
-def _gridded_env(settings: Settings) -> list[dict[str, Any]]:
-    """What a gridded job needs to read repos: xpublish-api, which gives the caller's
-    credentials; on local S3 (no STS) the keys and endpoint notebooks use there."""
-    env: list[dict[str, Any]] = [
-        {"name": "XPUBLISH_INTERNAL_URL", "value": settings.xpublish_internal_url or ""}
-    ]
-    if settings.gridded_storage_endpoint:
-        env.append(
-            {
-                "name": "GRIDDED_STORAGE_ENDPOINT",
-                "value": settings.gridded_storage_endpoint,
-            }
-        )
-    if settings.gridded_storage_secret:
-        env += [
-            {
-                "name": name,
-                "valueFrom": {
-                    "secretKeyRef": {
-                        "name": settings.gridded_storage_secret,
-                        "key": key,
-                    }
-                },
-            }
-            for name, key in (
-                ("AWS_ACCESS_KEY_ID", "accesskey"),
-                ("AWS_SECRET_ACCESS_KEY", "secretkey"),
-            )
-        ]
-    return env
-
-
 def job_manifest(
     settings: Settings, kind: str, job_id: str, grant: str
 ) -> dict[str, Any]:
@@ -146,6 +112,8 @@ def job_manifest(
     a day for its log."""
     labels = {"app": "teehr-job", "teehr.io/job": job_id, "teehr.io/kind": kind}
     size = _size(settings, kind)
+    own = job_kind(kind)
+    image = own.image(settings) if own and own.image else None
     pod: dict[str, Any] = {
         "restartPolicy": "Never",
         "automountServiceAccountToken": False,
@@ -159,11 +127,7 @@ def job_manifest(
         "containers": [
             {
                 "name": "job",
-                "image": (
-                    settings.gridded_job_image
-                    if kind in GRIDDED
-                    else settings.job_image
-                ),
+                "image": image or settings.job_image,
                 "imagePullPolicy": "IfNotPresent",
                 "command": ["python", "-m", "src.jobs", "run", job_id],
                 "env": [
@@ -186,7 +150,7 @@ def job_manifest(
                         )
                         if value
                     ),
-                    *(_gridded_env(settings) if kind in GRIDDED else ()),
+                    *(own.env(settings) if own and own.env else ()),
                 ],
                 "resources": {
                     "requests": {

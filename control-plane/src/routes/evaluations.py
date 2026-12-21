@@ -46,6 +46,9 @@ from src.models import (
     Role,
     Run,
 )
+from src.registry import Module
+from src.routes import dashboards, evaluation_runs
+from src.routes.evaluation_runs import PlanOut
 from src.routes.jobs import commit_with_job, require_token_role, start_caller_job, sync
 from src.routes.projects import (
     IdentityDep,
@@ -55,7 +58,7 @@ from src.routes.projects import (
     authorize,
     error_responses,
 )
-from src.routes.runs import PlanOut, RunOut, run_out
+from src.routes.runs import RunOut, run_out
 from src.schemas import SpecJson
 from src.tables import TableError, TableForbidden, TableMissing, Tables, get_tables
 
@@ -609,3 +612,11 @@ def list_runs(
     for run in runs:
         sync(session, kube, run)
     return [run_out(r) for r in runs]
+
+
+MODULE = Module(
+    "evaluation",
+    routers=(router, evaluation_runs.router, evaluation_runs.grants, dashboards.router),
+    job_kinds=(evaluation_runs.JOB_KIND,),
+    run_kinds=(evaluation_runs.RUN_KIND,),
+)

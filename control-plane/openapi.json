@@ -12759,7 +12759,7 @@
     },
     "/v1/projects/{name}/runs": {
       "get": {
-        "description": "The project's runs, newest first: its evaluation runs, unless ``kind`` asks\nfor other kinds. Needs the read role.",
+        "description": "The project's runs, newest first: those of the kinds listed by default\n(evaluation runs), unless ``kind`` asks for others. Needs the read role.",
         "operationId": "list_project_runs",
         "parameters": [
           {
@@ -12775,7 +12775,7 @@
             }
           },
           {
-            "description": "Only runs of these kinds (repeatable): evaluation, weights, mean_areal; default evaluation",
+            "description": "Only runs of these kinds (repeatable), e.g. evaluation, weights, mean_areal; by default, evaluation runs",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -12791,7 +12791,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only runs of these kinds (repeatable): evaluation, weights, mean_areal; default evaluation",
+              "description": "Only runs of these kinds (repeatable), e.g. evaluation, weights, mean_areal; by default, evaluation runs",
               "title": "Kind"
             }
           },
@@ -12907,7 +12907,7 @@
         ]
       },
       "post": {
-        "description": "Start a weights or mean areal run (write role): 202 with the run, followed with\n`GET \u2026/runs/{id}`. The repo is read with your Icechunk access, so a repo you may\nnot read fails the run. Evaluation runs start at `POST \u2026/evaluations/{slug}/runs`.",
+        "description": "Start a run (write role) of a kind that starts here; its body's ``kind``\nsays which. 202 with the run, followed with `GET \u2026/runs/{id}`. Other kinds\nstart elsewhere (an evaluation's runs at `POST \u2026/evaluations/{slug}/runs`).",
         "operationId": "start_project_run",
         "parameters": [
           {

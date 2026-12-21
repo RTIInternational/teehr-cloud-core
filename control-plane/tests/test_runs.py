@@ -1707,7 +1707,7 @@ def test_results_that_cant_be_converted_are_named(
     tables,
     monkeypatch,  # noqa: F811
 ):
-    from src.routes import runs as run_routes
+    from src.routes import evaluation_runs
 
     kube, _ = jobs
     body = spec()
@@ -1718,7 +1718,7 @@ def test_results_that_cant_be_converted_are_named(
     lake.put("results_e_v1", tables.written[("flood", "results_e_v1")][-1])
     url = f"/v1/projects/flood/runs/{run.json()['id']}/results"
     # As across an offset (e.g. Fahrenheit to Celsius): a ratio can't be converted.
-    monkeypatch.setattr(run_routes, "result_factors",
+    monkeypatch.setattr(evaluation_runs, "result_factors",
                         lambda spec, conv: {"count": (1.0, 0.0), "relative_median": None})  # fmt: skip
     resp = client.get(url, params={"unit": "L/s"}, headers=ALICE)
     assert resp.status_code == 422 and resp.json()["code"] == "unit_not_convertible"

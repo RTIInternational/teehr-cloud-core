@@ -60,6 +60,7 @@ from src.models import (
     Variable,
 )
 from src.refs import resolve
+from src.registry import GrantContext, JobKind, JobRecord, Module, Outcome
 from src.routes.jobs import commit_with_job, require_token_role, start_caller_job
 from src.routes.projects import (
     IdentityDep,
@@ -815,3 +816,75 @@ def delete_upload(
     session.delete(upload)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- what the module adds (ADR-0028) ----------------------------------------------
+
+
+class Uploads(JobRecord):
+    """An upload's load job keeps its upload current, and writes its dataset (and,
+    for a timeseries, that dataset's series table)."""
+
+    def find(self, session: Session, job: Job) -> Upload | None:
+        return session.scalar(select(Upload).where(Upload.job_id == job.id))
+
+    def task(self, ctx: GrantContext, job: Job, upload: Upload | None) -> dict:
+        if upload is None:
+            return {}
+        if ctx.staging is None:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No staging")
+        return {
+            "upload": {
+                "id": str(upload.id),
+                "filename": upload.filename,
+                "format": upload.format,
+                "mapping": upload.mapping,
+                "dataset": upload.dataset,
+                # Long enough for a big file to download.
+                "download_url": ctx.staging.download_url(upload.object_key, 6 * 3600),
+            }
+        }
+
+    def started(self, upload: Upload | None, now: datetime) -> None:
+        if upload is not None:
+            upload.status, upload.started_at = UploadStatus.RUNNING, now
+
+    def progress(self, upload: Upload | None, rows_done: int) -> None:
+        if upload is not None:
+            upload.rows_done = rows_done
+
+    def finished(
+        self, ctx: GrantContext, job: Job, upload: Upload | None, outcome: Outcome
+    ) -> None:
+        if upload is not None:
+            upload.status = (
+                UploadStatus.SUCCEEDED if outcome.ok else UploadStatus.FAILED
+            )
+            upload.result, upload.problems = outcome.result, outcome.problems
+            upload.error, upload.finished_at = outcome.error, job.finished_at
+
+    def writes(self, session: Session, job: Job, upload: Upload | None) -> set[str]:
+        if upload is None or not upload.dataset:
+            return set()
+        name = upload.dataset["name"]
+        record = session.scalar(
+            select(Dataset).where(
+                Dataset.project_id == job.project_id, Dataset.name == name
+            )
+        )
+        series = record and (record.properties or {}).get("series_table")
+        return {name, series} - {None}
+
+
+MODULE = Module(
+    "uploads",
+    routers=(router,),
+    job_kinds=(
+        JobKind(
+            "upload",
+            entry="src.jobs.load:load_upload",
+            record=Uploads(),
+            builds_tiles=True,
+        ),
+    ),
+)

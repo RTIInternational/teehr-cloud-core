@@ -4,28 +4,24 @@
 user token. A grant works only while its job is queued or running:
 
 - ``POST /v1/job-grants/token``: a fresh access token as the job's caller.
-- ``GET /v1/job-grants/task``: what to do (for an upload: the mapping, the dataset,
-  and a URL to read the staged file); marks the job running.
+- ``GET /v1/job-grants/task``: what to do (what its kind's record adds: for an
+  upload, the mapping, the dataset and a URL to read the staged file); marks the job
+  running.
 - ``POST /v1/job-grants/progress``: rows done so far.
 - ``POST /v1/job-grants/finish``: the outcome; the grant stops working.
-- ``POST /v1/job-grants/run-table``: one of a run's tables (``results``,
-  ``pairs``, ``state``: ``<kind>_<slug>_v<version>``), created as the caller and
-  registered (runs may write them; the caller needn't be able to register untyped
-  datasets).
-- ``POST /v1/job-grants/work``, ``DELETE /v1/job-grants/work``: URLs to put and get
-  a run's work files (its shards' state parts, ADR-0017) in the staging bucket, under
-  ``runs/<run id>/``, and their deletion (also when the job finishes).
 - ``/v1/job-grants/shards...``: the job's shard queue (ADR-0017, ``src/shards.py``):
   pod 0 queues the plan and shards; pods claim, heartbeat, finish or fail shards.
-- ``POST /v1/job-grants/writes``: a write the job committed to one of its run's
-  tables itself (ADR-0016): checked against the table's snapshots and recorded as
-  the dataset's lineage, as a write through ``/data`` is.
+- ``POST /v1/job-grants/writes``: a write the job committed to one of its datasets
+  itself (ADR-0016): checked against the table's snapshots and recorded as the
+  dataset's lineage, as a write through ``/data`` is.
+
+What a job kind adds (its record, the datasets it writes, whether it fans out or
+builds tiles) comes from ``src.registry`` (ADR-0028); modules may add routes here too.
 
 Internal: not in the published API.
 """
 
 import logging
-import re
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -36,9 +32,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src import drain, job_logs, sessions, shards
+from src import drain, job_logs, registry, sessions, shards
 from src.config import Settings
-from src.dataset_types import LAYER, TABLE
+from src.dataset_types import LAYER
 from src.delegation import (
     Delegation,
     DelegationError,
@@ -48,24 +44,13 @@ from src.delegation import (
 )
 from src.errors import APIError
 from src.jobs import DRAIN, by_grant, end
-from src.kube import GRIDDED, Kube, KubeError, get_kube
-from src.models import (
-    Dataset,
-    Job,
-    JobStatus,
-    LayerTiles,
-    Project,
-    Run,
-    Upload,
-    UploadStatus,
-)
-from src.routes.datasets import find_weights
+from src.kube import Kube, KubeError, get_kube
+from src.models import Dataset, Job, JobStatus, LayerTiles, Project
+from src.registry import GrantContext, JobKind, Outcome
 from src.routes.projects import SessionDep, SettingsDep
-from src.schemas import DatasetColumn
 from src.staging import Staging, get_staging, get_tiles
-from src.tables import TableError, TableExists, Tables, get_tables
+from src.tables import TableError, Tables, get_tables
 from src.tiles import finish_build, object_key
-from src.tiles import record_finish as tiles_finished
 from src.write_reports import WriteReportIn, record_reported
 
 router = APIRouter(prefix="/v1/job-grants", include_in_schema=False)
@@ -90,16 +75,11 @@ def _job(
 JobDep = Annotated[Job, Depends(_job)]
 
 
-def _upload(session: Session, job: Job) -> Upload | None:
-    return session.scalar(select(Upload).where(Upload.job_id == job.id))
-
-
-def _tiles_build(session: Session, job: Job) -> LayerTiles | None:
-    return session.scalar(select(LayerTiles).where(LayerTiles.job_id == job.id))
-
-
-def _run(session: Session, job: Job) -> Run | None:
-    return session.scalar(select(Run).where(Run.job_id == job.id))
+def _kind(job: Job) -> JobKind:
+    kind = registry.job_kind(job.kind)
+    if kind is None:  # its module isn't turned on here
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No job kind '{job.kind}'")
+    return kind
 
 
 @router.post("/token")
@@ -112,7 +92,7 @@ def token(
 ) -> dict:
     """An access token as the caller, from their delegated session (cached;
     ``fresh`` mints a new one, e.g. after the caller's roles changed)."""
-    token, expires = _caller_token(job, session, delegation, sealer, fresh)
+    token, expires = caller_token(job, session, delegation, sealer, fresh)
     return {
         "access_token": token,
         "expires_in": max(0, int(expires.timestamp() - time.time())),
@@ -129,37 +109,11 @@ def task(
 ) -> dict:
     """What the job is to do. The first call marks it running."""
     project = session.get(Project, job.project_id)
-    build = _tiles_build(session, job)
+    kind = _kind(job)
+    row = kind.record.find(session, job)
+    ctx = GrantContext(session, settings, staging, tiles)
     body: dict = {"job": str(job.id), "kind": job.kind, "project": project.name}
-    upload = _upload(session, job)
-    if job.kind == "upload" and upload is not None:
-        if staging is None:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No staging")
-        body["upload"] = {
-            "id": str(upload.id),
-            "filename": upload.filename,
-            "format": upload.format,
-            "mapping": upload.mapping,
-            "dataset": upload.dataset,
-            # Long enough for a big file to download.
-            "download_url": staging.download_url(upload.object_key, 6 * 3600),
-        }
-    run = _run(session, job)
-    if job.kind == "run" and run is not None:
-        body["run"] = {"id": str(run.id), **(run.task or {})}
-    if run is not None and run.kind in GRIDDED:
-        body[run.kind] = {"id": str(run.id), **run.task}
-    if job.kind == "tiles" and build is not None:
-        layer = session.get(Dataset, build.dataset_id)
-        if tiles is None or layer is None:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No tiles bucket")
-        body["tiles"] = {
-            "id": str(build.id),
-            "layer": {"project": project.name, "name": layer.name,
-                      "columns": layer.columns or []},
-            # Long enough for a big layer's build.
-            "upload_url": tiles.internal_upload_url(build.object_key, 6 * 3600),
-        }  # fmt: skip
+    body.update(kind.record.task(ctx, job, row))
     # Where the job reads and writes tables, as the caller (src/jobs/reads.py,
     # src/jobs/writes.py).
     body["catalog"] = (
@@ -177,12 +131,7 @@ def task(
     if job.status == JobStatus.QUEUED:
         now = datetime.now(UTC)
         job.status, job.started_at = JobStatus.RUNNING, now
-        if upload is not None:
-            upload.status, upload.started_at = UploadStatus.RUNNING, now
-        if run is not None:
-            run.status, run.started_at = JobStatus.RUNNING.value, now
-        if build is not None:
-            build.status = JobStatus.RUNNING.value
+        kind.record.started(row, now)
         session.commit()
     return body
 
@@ -193,10 +142,9 @@ class Progress(BaseModel):
 
 @router.post("/progress", status_code=status.HTTP_204_NO_CONTENT)
 def progress(body: Progress, job: JobDep, session: SessionDep) -> Response:
-    upload = _upload(session, job)
-    if upload is not None:
-        upload.rows_done = body.rows_done
-        session.commit()
+    record = _kind(job).record
+    record.progress(record.find(session, job), body.rows_done)
+    session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -230,53 +178,22 @@ def finish(
     body: Finish,
     job: JobDep,
     session: SessionDep,
+    settings: SettingsDep,
     staging: Annotated[Staging | None, Depends(get_staging)],
     tiles: Annotated[Staging | None, Depends(get_tiles)],
 ) -> Response:
-    """The job's outcome. Its grant stops working; a run's work files go."""
+    """The job's outcome. Its grant stops working; its kind's record follows."""
     ok = body.status == "succeeded"
     end(job, JobStatus.SUCCEEDED if ok else JobStatus.FAILED, body.error)
-    if job.kind == "tiles":
-        tiles_finished(session, tiles, job, ok, body.result, body.error)
-    upload = _upload(session, job)
-    if upload is not None:
-        upload.status = UploadStatus.SUCCEEDED if ok else UploadStatus.FAILED
-        upload.result, upload.problems, upload.error = (
-            body.result,
-            body.problems,
-            body.error,
-        )
-        upload.finished_at = job.finished_at
-    run = _run(session, job)
-    if job.kind == "run" and run is not None and staging is not None:
-        try:
-            staging.delete_prefix(_work_prefix(run))
-        except Exception:  # noqa: BLE001 - leftovers don't change the outcome
-            pass
-    if run is not None:
-        run.status = job.status.value
-        run.result, run.error, run.finished_at = (
-            body.result,
-            body.error,
-            job.finished_at,
-        )
+    record = _kind(job).record
+    ctx = GrantContext(session, settings, staging, tiles)
+    outcome = Outcome(ok, body.result, body.problems, body.error)
+    record.finished(ctx, job, record.find(session, job), outcome)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-RUN_TABLES = {
-    "results": "Results",
-    "pairs": "Pairs",
-    "state": "Metric state (per group and month)",
-}
-
-
-class RunTable(BaseModel):
-    kind: Literal["results", "pairs", "state"] = "results"
-    columns: list[DatasetColumn] = Field(min_length=1, max_length=1000)
-
-
-def _caller_token(
+def caller_token(
     job: Job,
     session: Session,
     delegation: Delegation | None,
@@ -298,111 +215,14 @@ def _caller_token(
         ) from exc
 
 
-@router.post("/run-table")
-def run_table(
-    body: RunTable,
-    job: JobDep,
-    session: SessionDep,
-    delegation: Annotated[Delegation | None, Depends(get_delegation)],
-    sealer: Annotated[Sealer | None, Depends(get_sealer)],
-    tables: Annotated[Tables | None, Depends(get_tables)],
-) -> dict:
-    """Create and register one of a run's tables (``<kind>_<slug>_v<version>``) as
-    the caller, or confirm the one there has these columns."""
-    run = _run(session, job)
-    if job.kind != "run" or run is None or not run.task:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a run's job")
-    if tables is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No table storage")
-    project = session.get(Project, job.project_id)
-    name = f"{body.kind}_{run.task['evaluation']}_v{run.task['version']}"
-    columns = [c.model_dump(exclude_none=True) for c in body.columns]
-    existing = session.scalar(
-        select(Dataset).where(Dataset.project_id == project.id, Dataset.name == name)
-    )
-    if existing is not None:
-        if existing.columns != columns:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"'{name}' has other columns than this run's {body.kind} (an "
-                "earlier engine's?); delete it and run again",
-            )
-        return {"dataset": name, "created": False}
-    token, _ = _caller_token(job, session, delegation, sealer)
-    try:
-        tables.create_table(token, project.name, name, columns, None)
-    except TableExists as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"A table '{name}' exists in '{project.name}' but isn't a registered dataset",
-        ) from exc
-    except TableError as exc:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, "The catalog could not create the table"
-        ) from exc
-    session.add(
-        Dataset(
-            project_id=project.id,
-            name=name,
-            kind=TABLE,
-            description=(
-                f"{RUN_TABLES[body.kind]} of evaluation '{run.task['evaluation']}' "
-                f"version {run.task['version']}"
-                + (
-                    "; every run's rows (run_id says which)"
-                    if body.kind == "results"
-                    else "; the latest run's"
-                )
-            ),  # fmt: skip
-            columns=columns,
-            properties={
-                "evaluation": run.task["evaluation"],
-                "version": run.task["version"],
-                "run_table": body.kind,
-            },
-            table_identifier=f"{project.name}.{name}",
-            created_by=job.created_by,
-        )
-    )
-    session.commit()
-    return {"dataset": name, "created": True}
-
-
 class WriteReport(WriteReportIn):
     dataset: str = Field(max_length=255)
 
 
 def _job_datasets(session: Session, job: Job) -> set[str]:
-    """The datasets a job writes: its run's tables, its upload's dataset (and that
-    dataset's series table, for a timeseries), its layer's weights datasets, or its
-    mean areal dataset."""
-    if job.kind == "run":
-        run = _run(session, job)
-        if run is not None and run.task:
-            t = run.task
-            return {f"{k}_{t['evaluation']}_v{t['version']}" for k in RUN_TABLES}
-    if job.kind == "upload":
-        upload = _upload(session, job)
-        if upload is not None and upload.dataset:
-            name = upload.dataset["name"]
-            record = session.scalar(
-                select(Dataset).where(
-                    Dataset.project_id == job.project_id, Dataset.name == name
-                )
-            )
-            series = record and (record.properties or {}).get("series_table")
-            return {name, series} - {None}
-    if job.kind == "weights":
-        run = _run(session, job)
-        if run is not None:
-            project = session.get(Project, job.project_id)
-            layer = run.task["layer"]["ref"]
-            return {d.name for d in find_weights(session, project, layer)}
-    if job.kind == "mean_areal":
-        run = _run(session, job)
-        if run is not None:
-            return {run.task["dataset"]}
-    return set()
+    """The datasets a job writes, as its kind's record says."""
+    record = _kind(job).record
+    return record.writes(session, job, record.find(session, job))
 
 
 @router.post("/writes", status_code=status.HTTP_201_CREATED)
@@ -438,7 +258,7 @@ def record_write(
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No dataset '{body.dataset}'")
 
     def token() -> str:  # only if the snapshot is new
-        return _caller_token(job, session, delegation, sealer)[0]
+        return caller_token(job, session, delegation, sealer)[0]
 
     try:
         done, new = record_reported(
@@ -458,73 +278,11 @@ def record_write(
     return {"id": str(done.id), "snapshot_id": done.snapshot_id}
 
 
-_WORK_NAME = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-][A-Za-z0-9_.\-]*)*$")
-WORK_URL_TTL = 6 * 3600
-
-
-def _work_prefix(run: Run) -> str:
-    return f"runs/{run.id}/"
-
-
-class WorkFiles(BaseModel):
-    put: list[str] = Field(default_factory=list, max_length=1000)
-    get: list[str] = Field(default_factory=list, max_length=10_000)
-
-
-def _run_staging(
-    job: Job, session: Session, staging: Staging | None
-) -> tuple[Run, Staging]:
-    run = _run(session, job)
-    if job.kind != "run" or run is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a run's job")
-    if staging is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No staging")
-    return run, staging
-
-
-@router.post("/work")
-def work_urls(
-    body: WorkFiles,
-    job: JobDep,
-    session: SessionDep,
-    staging: Annotated[Staging | None, Depends(get_staging)],
-) -> dict:
-    """URLs to put and get the run's work files (names relative to its prefix)."""
-    run, staging = _run_staging(job, session, staging)
-    bad = [n for n in body.put + body.get if not _WORK_NAME.match(n) or len(n) > 200]
-    if bad:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Bad work file name: {bad[0]}"
-        )
-    prefix = _work_prefix(run)
-    return {
-        "put": {
-            n: staging.internal_upload_url(prefix + n, WORK_URL_TTL) for n in body.put
-        },
-        "get": {n: staging.download_url(prefix + n, WORK_URL_TTL) for n in body.get},
-    }
-
-
-@router.delete("/work")
-def delete_work(
-    job: JobDep,
-    session: SessionDep,
-    staging: Annotated[Staging | None, Depends(get_staging)],
-) -> dict:
-    """Delete the run's work files."""
-    run, staging = _run_staging(job, session, staging)
-    return {"deleted": staging.delete_prefix(_work_prefix(run))}
-
-
 # -- the job's shard queue (ADR-0017) ----------------------------------------------
 
 
-#: Job kinds whose pods work a shard queue.
-SHARDED = frozenset({"run", "mean_areal"})
-
-
 def _shard_job(job: Job) -> Job:
-    if job.kind not in SHARDED:
+    if not _kind(job).sharded:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a job with shards")
     return job
 
@@ -665,9 +423,9 @@ def start_tiles(
     """A load that wrote a layer, or a drain following up a layer's writes, builds
     its tiles in its own pod: record the build and say where its archive goes. 503
     when tiles aren't configured."""
-    if job.kind not in ("upload", DRAIN):
+    if not _kind(job).builds_tiles:
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Only a load or a drain builds tiles here"
+            status.HTTP_403_FORBIDDEN, "This job's kind doesn't build tiles"
         )
     if tiles is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No tiles bucket")

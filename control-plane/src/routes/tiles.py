@@ -11,6 +11,7 @@ by byte range.
 
 import re
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import (
@@ -23,6 +24,7 @@ from fastapi import (
     Response,
     status,
 )
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from src.dataset_types import LAYER
@@ -36,6 +38,7 @@ from src.errors import APIError
 from src.jobs import reconcile
 from src.kube import Kube, get_kube
 from src.models import Dataset, Job, JobStatus, LayerTiles, Project, Role
+from src.registry import GrantContext, JobKind, JobRecord, Outcome
 from src.routes.datasets import (
     DatasetName,
     TablesDep,
@@ -55,7 +58,7 @@ from src.routes.projects import (
 )
 from src.schemas import TilesBuildOut
 from src.staging import StagedMissing, Staging, get_tiles
-from src.tiles import _builds, latest_built, object_key
+from src.tiles import _builds, finish_build, latest_built, object_key
 
 router = APIRouter(prefix="/v1/projects/{name}/datasets", tags=["datasets"])
 
@@ -286,3 +289,43 @@ def read_layer_tiles(
         body, status_code=status.HTTP_206_PARTIAL_CONTENT, media_type=PMTILES,
         headers=headers,
     )  # fmt: skip
+
+
+class TilesBuilds(JobRecord):
+    """A tiles job keeps its build current."""
+
+    def find(self, session: Session, job: Job) -> LayerTiles | None:
+        return session.scalar(select(LayerTiles).where(LayerTiles.job_id == job.id))
+
+    def task(self, ctx: GrantContext, job: Job, build: LayerTiles | None) -> dict:
+        if build is None:
+            return {}
+        layer = ctx.session.get(Dataset, build.dataset_id)
+        if ctx.tiles is None or layer is None:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No tiles bucket")
+        project = ctx.session.get(Project, job.project_id)
+        return {
+            "tiles": {
+                "id": str(build.id),
+                "layer": {"project": project.name, "name": layer.name,
+                          "columns": layer.columns or []},
+                # Long enough for a big layer's build.
+                "upload_url": ctx.tiles.internal_upload_url(build.object_key, 6 * 3600),
+            }
+        }  # fmt: skip
+
+    def started(self, build: LayerTiles | None, now: datetime) -> None:
+        if build is not None:
+            build.status = JobStatus.RUNNING.value
+
+    def finished(
+        self, ctx: GrantContext, job: Job, build: LayerTiles | None, outcome: Outcome
+    ) -> None:
+        if build is not None:
+            finish_build(
+                ctx.session, ctx.tiles, build, job.status.value, outcome.result,
+                outcome.error,
+            )  # fmt: skip
+
+
+JOB_KIND = JobKind("tiles", entry="src.jobs.tiles:build_tiles", record=TilesBuilds())

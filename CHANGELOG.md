@@ -38,6 +38,12 @@
   layer from the warehouse, and writes with teehr-core's `WeightsDatasets`. It opens repos with read-only credentials
   xpublish-api gives its caller (`/api/auth/icechunk-credentials`), refreshed before they expire; job pods still have
   no cloud identity. Local S3 has no STS, so on local jobs read with `local-s3-secrets`' keys.
+- `control-plane/src/registry.py`, `src/modules.py` (ADR-0028): the control plane is a platform and modules
+  (evaluation, gridded, uploads) that register their routes, job kinds and run kinds. The job grant, `kube`, the
+  pod's entry and `/runs` read the registry instead of branching on kinds; `POST /runs`' body is built from the
+  registered run kinds. Evaluation runs' plan, results, `/run-table` and `/work` routes move to
+  `src/routes/evaluation_runs.py`; the shard queue a job's pods work moves to `src/jobs/shard_queue.py`; helpers
+  modules share lose their underscore. No change to the API.
 - `control-plane/Dockerfile`, `garden.yaml`: the image is built a second time with `GRIDDED=1` (the `gridded` extra:
   teehr-icechunk), as `teehr-control-plane-gridded`, which gridded jobs run from (`GRIDDED_JOB_IMAGE`).
 - `xpublish-api/manifests/configmap.yaml.tpl`: accepts tokens for `teehr-control-plane-jobs`.

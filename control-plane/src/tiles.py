@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.models import Dataset, Job, JobStatus, LayerTiles, Project
+from src.models import Dataset, JobStatus, LayerTiles, Project
 from src.staging import Staging
 
 
@@ -31,20 +31,6 @@ def _builds(session: Session, layer: Dataset, statuses: tuple[str, ...] | None =
 def latest_built(session: Session, layer: Dataset) -> LayerTiles | None:
     """The layer's tiles: its latest succeeded build."""
     return _builds(session, layer, (JobStatus.SUCCEEDED.value,)).first()
-
-
-def record_finish(
-    session: Session,
-    store: Staging | None,
-    job: Job,
-    ok: bool,
-    result: dict | None,
-    error: str | None,
-) -> None:
-    """A tiles job's outcome, on its build (see :func:`finish_build`)."""
-    build = session.scalar(select(LayerTiles).where(LayerTiles.job_id == job.id))
-    if build is not None:
-        finish_build(session, store, build, job.status.value, result, error)
 
 
 def finish_build(
