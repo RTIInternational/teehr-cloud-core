@@ -1,11 +1,12 @@
 # ADR-0024: An MCP server for agents, in the SDK, run locally first and hosted later
 
-- **Status:** Proposed (phase 1 built; phase 2 waits on phase 1 trials)
+- **Status:** Proposed (phase 1 built; phase 2 built, open to the `mcp-user` group for testing)
 - **Date:** 2026-12-06
 - **Deciders:** TEEHR team
 - **Related:** ADR-0011 (interface parity with VeriRace), ADR-0018 (credentials: delegated
   sessions, personal tokens), ADR-0020 (membership is the one source of access),
-  RTIInternational/teehr#879 and #880 (phase 1), teehr-hub #674 and #675 (docs)
+  RTIInternational/teehr#879 and #880 (phase 1), teehr-hub #674 and #675 (docs),
+  teehr-cloud-platform #50 (phase 2's ECR repository)
 
 ## Context
 
@@ -54,7 +55,7 @@ agents, so the tool set and guidance settle before every user gets them at once.
 in with the token `teehr auth login` saved. Users install `teehr[mcp]` and add one line to their
 client (`docs/guide/agents.md`).
 
-### Phase 2: hosted (proposed)
+### Phase 2: hosted (built)
 
 `teehr mcp --http` at `https://mcp.<host>/mcp`, the same `build_server()`:
 
@@ -78,17 +79,22 @@ client (`docs/guide/agents.md`).
      `start_run` fails: a job acts as the user by exchanging their token (ADR-0018), and Keycloak
      exchanges only tokens whose audience includes the jobs client;
    - the same default client scopes as `teehr-frontend` (the `account` audience Polaris checks,
-     realm roles);
+     realm roles), and `fullScopeAllowed: true`: Keycloak defaults it to false for a client that
+     asks for consent, and its tokens would then carry none of the user's roles;
    - `teehr-mcp` added to the control plane's `KEYCLOAK_ALLOWED_AUDIENCES`.
-6. **Per deployment:** only adding `deploy.mcp` to the deploy workflow. DNS needs nothing
-   (`*.teehr.rtiamanzi.org` already points at the ingress).
-7. **SDK change:** `Client` takes its token from an `httpx.Auth` hook (the current MCP request's)
+6. **Per deployment:** the `mcp` variable (`enabled`, `requiredRole`) and an ECR repository for
+   the image. DNS needs nothing (`*.teehr.rtiamanzi.org` already points at the ingress).
+7. **Testers only, at first.** With `requiredRole` set, the server refuses callers whose `/v1/me`
+   roles lack it (a 401, logged). `mcp-user` is a realm role given by the `mcp-user` group, so
+   testers are added to that group; unset, any signed-in user may connect. It works for personal
+   tokens too, since `/v1/me` answers with their session's roles.
+8. **SDK change:** `Client` takes its token from an `httpx.Auth` hook (the current MCP request's)
    instead of only a fixed one, without changing how the CLI uses it.
-8. **Logs:** tool, caller's username, status and duration per call; never arguments or results.
+9. **Logs:** tool, caller's username, status and duration per call; never arguments or results.
 
-Phase 2 is revisited once phase 1 has been used with real agents. What to learn first: which
-tools agents misuse or miss, whether the instructions and resources are enough to write a
-working spec and dashboard unaided, and how much context a typical task uses.
+What testers should tell us before it's open to everyone: which tools agents misuse or miss,
+whether the instructions and resources are enough to write a working spec and dashboard unaided,
+and how much context a typical task uses. Opening it is unsetting `requiredRole`.
 
 ## Consequences
 
