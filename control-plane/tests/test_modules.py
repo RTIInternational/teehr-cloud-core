@@ -9,6 +9,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 APP = """
 import json
 from src import registry
@@ -47,8 +49,8 @@ def test_every_module_by_default():
     assert app["modules"] == ["evaluation", "gridded", "platform", "uploads"]
     assert app["job_kinds"] == [
         "drain",
+        "evaluation",
         "mean_areal",
-        "run",
         "tiles",
         "upload",
         "weights",
@@ -99,3 +101,18 @@ def test_every_file_is_in_the_platform_or_one_module():
     left_out = {"src.main", "src.models", "src.jobs.__init__", "src.routes.__init__"}
     for name in sorted(files - left_out):
         assert sum(name in g for g in groups) == 1, name
+
+
+def test_a_run_kind_needs_a_job_kind_of_its_name():
+    from src import registry
+    from src.registry import JobKind, Module, RunKind
+
+    module = Module(
+        "mismatched",
+        job_kinds=(JobKind("mismatched_job", entry="x:y"),),
+        run_kinds=(RunKind("mismatched_run"),),
+    )
+    with pytest.raises(ValueError, match="no job kind of its name"):
+        registry.register(module)
+    assert "mismatched" not in registry.MODULES
+    assert "mismatched_job" not in registry.JOB_KINDS

@@ -7,7 +7,7 @@ datasets its job may write, whether it fans out, its image and environment, and 
 pod's entry, as ``module:function`` (imported in the pod only when it runs, so the
 control plane's image never loads another image's code). A run kind is a kind of
 ``runs`` row: how a run shows, and, if it starts at ``POST /runs``, its body and how
-it starts.
+it starts. Its runs' jobs are of the job kind of the same name, from the same module.
 """
 
 from __future__ import annotations
@@ -124,9 +124,12 @@ def register(module: Module) -> None:
     for kind in module.job_kinds:
         if kind.name in JOB_KINDS:
             raise ValueError(f"job kind {kind.name} is registered twice")
+    jobs = {k.name for k in module.job_kinds}
     for kind in module.run_kinds:
         if kind.name in RUN_KINDS:
             raise ValueError(f"run kind {kind.name} is registered twice")
+        if kind.name not in jobs:  # a run's job kind is its run kind
+            raise ValueError(f"run kind {kind.name} has no job kind of its name")
     MODULES[module.name] = module
     JOB_KINDS.update((k.name, k) for k in module.job_kinds)
     RUN_KINDS.update((k.name, k) for k in module.run_kinds)

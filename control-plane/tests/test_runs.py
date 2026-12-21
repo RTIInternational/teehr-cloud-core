@@ -15,7 +15,7 @@ from pyiceberg.expressions.visitors import bind
 from pyiceberg.io.pyarrow import expression_to_pyarrow
 
 from src.config import get_settings
-from src.jobs.load import GrantClient
+from src.jobs.grant import GrantClient
 from src.jobs.run import run_evaluation
 from src.main import app
 from src.models import Run
@@ -309,7 +309,7 @@ def test_a_run_reads_runs_and_writes_its_results(client, lake, jobs, tables):  #
     run = resp.json()
     assert (run["status"], run["evaluation"], run["version"]) == ("queued", "e", 1)
     assert run["results_dataset"] == "results_e_v1"
-    assert kube.created[-1]["metadata"]["generateName"].startswith("run-")
+    assert kube.created[-1]["metadata"]["generateName"].startswith("evaluation-")
 
     result = run_job(client, kube)
 

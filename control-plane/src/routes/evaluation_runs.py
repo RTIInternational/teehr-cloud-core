@@ -67,9 +67,6 @@ from src.tables import TableError, TableExists, Tables, get_tables
 router = APIRouter(prefix="/v1/projects/{name}/runs", tags=["runs"])
 grants = APIRouter(prefix="/v1/job-grants", include_in_schema=False)
 
-#: An evaluation run's job kind.
-RUN_JOB = "run"
-
 
 class ConversionOut(BaseModel):
     scale: float
@@ -332,7 +329,7 @@ def run_table(
     """Create and register one of a run's tables (``<kind>_<slug>_v<version>``) as
     the caller, or confirm the one there has these columns."""
     run = RECORD.find(session, job)
-    if job.kind != RUN_JOB or run is None or not run.task:
+    if job.kind != EVALUATION or run is None or not run.task:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a run's job")
     if tables is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No table storage")
@@ -407,7 +404,7 @@ def _run_staging(
     job: Job, session: Session, staging: Staging | None
 ) -> tuple[Run, Staging]:
     run = RECORD.find(session, job)
-    if job.kind != RUN_JOB or run is None:
+    if job.kind != EVALUATION or run is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a run's job")
     if staging is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No staging")
@@ -476,7 +473,7 @@ def _shown(run: Run) -> dict:
 
 
 JOB_KIND = JobKind(
-    RUN_JOB,
+    EVALUATION,
     entry="src.jobs.run:run_evaluation",
     worker="src.jobs.run:work_shards",
     record=RECORD,

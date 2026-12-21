@@ -1134,7 +1134,7 @@ def _evaluate(
     wh: Warehouse,
     outputs: ShardOutputs,
 ) -> dict:
-    run, project = task["run"], task["project"]
+    run, project = task["evaluation"], task["project"]
     manifest, spec = run["manifest"], run["spec"]
     parsed = load_spec(spec)
     stateful = keeps_state(parsed)
@@ -1345,7 +1345,7 @@ class ShardWork:
         wh: Warehouse, outputs: ShardOutputs, inputs: Inputs | None = None,
         preloaded: dict[int, tuple] | None = None,
     ):  # fmt: skip
-        self.run = task["run"]
+        self.run = task["evaluation"]
         self.manifest, spec = self.run["manifest"], self.run["spec"]
         self.parsed = load_spec(spec)
         self.incremental = plan["mode"] == "incremental"
@@ -1433,7 +1433,7 @@ def work_shards(client: GrantClient, task: dict) -> None:
     plan = wait_for_plan(client)
     wh = reads.open_warehouse(client, task)
     tables = open_tables(task)
-    outputs = ShardOutputs(client, tables, task["project"], task["run"])
+    outputs = ShardOutputs(client, tables, task["project"], task["evaluation"])
     try:
         _Shards(client).work(ShardWork(client, tables, task, plan, wh, outputs))
     finally:
@@ -1444,10 +1444,13 @@ def run_evaluation(client: GrantClient, task: dict) -> dict:
     """Do a run's task; returns its result (raises LoadFailed with what went wrong).
 
     An incremental run that finds it can't be one after all runs in full."""
-    how = task["run"].get("incremental") or {"mode": "full", "why": "not decided"}
+    how = task["evaluation"].get("incremental") or {
+        "mode": "full",
+        "why": "not decided",
+    }
     wh = reads.open_warehouse(client, task)
     tables = open_tables(task)
-    project, run = task["project"], task["run"]
+    project, run = task["project"], task["evaluation"]
     outputs = ShardOutputs(client, tables, project, run)
     try:
         try:

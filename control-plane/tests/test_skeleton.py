@@ -99,3 +99,41 @@ def test_jobs_tokens_move_into_sessions_and_back(tmp_path):
     command.downgrade(cfg, "0017")
     with engine.connect() as conn:
         assert conn.execute(text("SELECT refresh_token FROM jobs")).scalar() == "sealed"
+
+
+def test_evaluation_jobs_are_renamed_and_back(tmp_path):
+    import uuid
+
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'cp.db'}"
+    cfg = alembic_config(url)
+    command.upgrade(cfg, "0029")
+    engine = make_engine(url)
+    project = uuid.uuid4().hex
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO projects (id, name, kind, status, created_by) "
+                "VALUES (:p, 'flood', 'TENANT', 'READY', 'alice')"
+            ),
+            {"p": project},
+        )
+        for kind in ("run", "upload"):
+            conn.execute(
+                text(
+                    "INSERT INTO jobs (id, kind, project_id, created_by, status, "
+                    "grant_hash, grant_expires_at) VALUES (:id, :kind, :p, 'alice', "
+                    "'SUCCEEDED', :h, '2030-01-01 00:00:00')"
+                ),
+                {"id": uuid.uuid4().hex, "kind": kind, "p": project, "h": kind},
+            )
+
+    def kinds():
+        with engine.connect() as conn:
+            return sorted(conn.execute(text("SELECT kind FROM jobs")).scalars())
+
+    command.upgrade(cfg, "0030")
+    assert kinds() == ["evaluation", "upload"]
+    command.downgrade(cfg, "0029")
+    assert kinds() == ["run", "upload"]

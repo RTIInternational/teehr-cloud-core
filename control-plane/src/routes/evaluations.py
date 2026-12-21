@@ -558,7 +558,15 @@ def start_run(
         keeps_state=keeps_state(planned.spec), full=bool(body and body.full),
     )  # fmt: skip
     job = start_caller_job(
-        session, settings, kube, delegation, sealer, identity, project, "run", "run"
+        session,
+        settings,
+        kube,
+        delegation,
+        sealer,
+        identity,
+        project,
+        EVALUATION,
+        "run",
     )
     run = Run(
         project_id=project.id,

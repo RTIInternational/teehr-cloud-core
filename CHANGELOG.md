@@ -47,6 +47,9 @@
 - `control-plane/src/config.py`, `manifests/configmap.yaml.tpl`: `CONTROL_PLANE_MODULES` (`var.controlPlane.modules`)
   says which modules a deployment serves; empty, every module. A module that's off has no routes, and its jobs and
   runs can't start.
+- `control-plane/migrations/versions/0030_evaluation_job_kind.py`, `src/jobs/run.py`: an evaluation run's job kind is
+  `evaluation` (was `run`), so every run's job kind is its run kind; its pod reads its task under `evaluation`.
+  Registering a run kind without a job kind of its name fails.
 - `.github/workflows/control-plane-ci.yml`, `control-plane/pyproject.toml`: CI for the control plane (ruff, the
   tests with the gridded extra, the contract snapshot, and that the main image starts without that extra), and
   import-linter contracts for the module boundaries: the platform imports no module, and modules don't import each
@@ -66,6 +69,8 @@
   `kind` asks for others.
 - teehr-core and teehr-icechunk are pinned to branch commits (teehr-core #50 plus segment attempts, teehr-icechunk
   segment attempts); they move to main commits before merge.
+- Deploy when no evaluation run is going: a run started before the upgrade whose pods start after it fails (its
+  pods read the task's old key); rerun it.
 - Nothing to set to keep every module on. An unknown name in `CONTROL_PLANE_MODULES` stops the control plane at
   startup.
 - Fan-out is off unless `JOB_RUN_MAX_PODS` is set, as for evaluation runs (`RUN_SHARDS_PER_POD` segments a pod).

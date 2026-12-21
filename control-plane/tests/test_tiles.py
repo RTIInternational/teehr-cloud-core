@@ -8,7 +8,7 @@ import pytest
 import shapely
 
 from src.jobs import tiles as tiles_job
-from src.jobs.load import GrantClient, LoadFailed
+from src.jobs.grant import GrantClient, LoadFailed
 from src.main import app
 from src.staging import get_tiles
 from tests.test_datasets import ALICE
