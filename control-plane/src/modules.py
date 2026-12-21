@@ -42,9 +42,16 @@ MODULES = {
 }
 
 
-def register(names=tuple(MODULES)) -> list[Module]:
-    """Register the platform and these modules; return them, the platform first."""
-    modules = [PLATFORM, *(registry.load(MODULES[name]) for name in names)]
+def register(names: tuple[str, ...] = ()) -> list[Module]:
+    """Register the platform and these modules (none named: every module); return
+    them, the platform first."""
+    unknown = set(names) - set(MODULES)
+    if unknown:
+        raise ValueError(
+            f"Unknown modules {sorted(unknown)} (CONTROL_PLANE_MODULES); "
+            f"known: {', '.join(MODULES)}"
+        )
+    modules = [PLATFORM, *(registry.load(MODULES[name]) for name in names or MODULES)]
     for module in modules:
         registry.register(module)
     return modules

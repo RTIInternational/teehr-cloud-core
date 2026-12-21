@@ -16,7 +16,7 @@ import httpx
 from src import modules, registry
 from src.jobs import DRAIN
 from src.jobs.drain import drain
-from src.jobs.load import GrantClient, LoadFailed
+from src.jobs.grant import GrantClient, LoadFailed
 from src.jobs.logship import ship_logs
 
 log = logging.getLogger("src.jobs")

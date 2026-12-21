@@ -137,6 +137,9 @@ class Settings:
     # share nodes with the platform's services. Empty: any untainted node.
     job_node_selector: tuple[tuple[str, str], ...] = ()
     job_tolerations: tuple[tuple[str, str | None, str | None], ...] = ()
+    # The modules this deployment serves (ADR-0028; src/modules.py), e.g.
+    # ("evaluation", "uploads"); empty: every module. The platform is always on.
+    modules: tuple[str, ...] = ()
     # Gridded jobs (weights, mean areal; ADR-0021) run a second image: the control
     # plane's plus teehr-icechunk's gridded extras. They read Icechunk repos with
     # credentials xpublish-api gives the caller (at its in-cluster URL). None =
@@ -272,6 +275,7 @@ def get_settings() -> Settings:
         job_cpu_request=os.getenv("JOB_CPU_REQUEST") or None,
         job_node_selector=_node_selector(os.getenv("JOB_NODE_SELECTOR")),
         job_tolerations=_tolerations(os.getenv("JOB_TOLERATIONS")),
+        modules=_csv(os.getenv("CONTROL_PLANE_MODULES")),
         gridded_job_image=os.getenv("GRIDDED_JOB_IMAGE") or None,
         xpublish_internal_url=os.getenv("XPUBLISH_INTERNAL_URL") or None,
         gridded_storage_secret=os.getenv("GRIDDED_STORAGE_SECRET") or None,

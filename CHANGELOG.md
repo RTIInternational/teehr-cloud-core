@@ -44,6 +44,9 @@
   registered run kinds. Evaluation runs' plan, results, `/run-table` and `/work` routes move to
   `src/routes/evaluation_runs.py`; the shard queue a job's pods work moves to `src/jobs/shard_queue.py`; helpers
   modules share lose their underscore. No change to the API.
+- `control-plane/src/config.py`, `manifests/configmap.yaml.tpl`: `CONTROL_PLANE_MODULES` (`var.controlPlane.modules`)
+  says which modules a deployment serves; empty, every module. A module that's off has no routes, and its jobs and
+  runs can't start.
 - `control-plane/Dockerfile`, `garden.yaml`: the image is built a second time with `GRIDDED=1` (the `gridded` extra:
   teehr-icechunk), as `teehr-control-plane-gridded`, which gridded jobs run from (`GRIDDED_JOB_IMAGE`).
 - `xpublish-api/manifests/configmap.yaml.tpl`: accepts tokens for `teehr-control-plane-jobs`.
@@ -59,6 +62,8 @@
   `kind` asks for others.
 - teehr-core and teehr-icechunk are pinned to branch commits (teehr-core #50 plus segment attempts, teehr-icechunk
   segment attempts); they move to main commits before merge.
+- Nothing to set to keep every module on. An unknown name in `CONTROL_PLANE_MODULES` stops the control plane at
+  startup.
 - Fan-out is off unless `JOB_RUN_MAX_PODS` is set, as for evaluation runs (`RUN_SHARDS_PER_POD` segments a pod).
 
 ## Unreleased (one reader for gridded repos)

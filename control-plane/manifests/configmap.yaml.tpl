@@ -67,6 +67,9 @@ data:
   # Upload URLs are signed for the address clients use: on local, the S3 ingress
   # (so a laptop can PUT); on AWS, S3 itself.
   STAGING_S3_PUBLIC_ENDPOINT: "${environment.name == 'local' ? 'https://s3.' + var.hostname : ''}"
+  # The modules served (ADR-0028), comma-separated, e.g. "evaluation,uploads";
+  # empty: every module. The platform is always on.
+  CONTROL_PLANE_MODULES: "${var.controlPlane.modules || ''}"
   # Jobs users start through the API (upload loads now; ADR-0014): Kubernetes Jobs
   # running the control plane's own image in this namespace. Jobs also need
   # JOB_TOKEN_KEY (control-plane-secrets); without it, ingest says not configured.
