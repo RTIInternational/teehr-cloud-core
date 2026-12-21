@@ -61,7 +61,7 @@ def mean_areal(client: GrantClient, task: dict) -> dict:
     plan, work = prepared.plan, prepared.work
     try:
         if work is None:
-            raise LoadFailed([f"'{spec['repo']}' has no written steps from "
+            raise LoadFailed([f"'{spec['repo']['ref']}' has no written steps from "
                               f"{spec['start']} to {spec['end']}"])  # fmt: skip
         run_mean_areal(work, SegmentQueue(client, plan), spec["segment_steps"])
     finally:
@@ -77,7 +77,7 @@ def mean_areal(client: GrantClient, task: dict) -> dict:
     weights, layer = plan["weights"], spec["layer"]
     report(client, name, "overwrite", where, written.rows, written.snapshot_id,
            months=months, unit=plan["unit"], series_added=written.series_added,
-           notes=[f"{spec['variable']} of {spec['repo']} at {plan['repo_snapshot']} "
+           notes=[f"{spec['variable']} of {spec['repo']['ref']} at {plan['repo_snapshot']} "
                   f"over {layer['ref']} ({weights['ref']} at "
                   f"{plan['weights_snapshot']})"])  # fmt: skip
     seconds = round(time.perf_counter() - started, 1)
@@ -114,13 +114,13 @@ def _prepare(client: GrantClient, task: dict, plan: dict | None = None) -> Prepa
 
     spec, project = task["mean_areal"], task["project"]
     layer, variable = spec["layer"], spec["variable"]
-    repo = open_repo(client, task, spec["repo"])
+    repo = open_repo(client, task, spec["repo"]["name"])
     session = (repo.readonly_session(snapshot_id=plan["repo_snapshot"]) if plan
                else repo.readonly_session(branch="main"))  # fmt: skip
     grid_spec = read.read_grid_spec(session.store)
     grid = read.open_data(session.store, decode_coords="all", chunks=None)
     if variable not in grid.data_vars:
-        raise LoadFailed([f"'{spec['repo']}' has no variable '{variable}'"])
+        raise LoadFailed([f"'{spec['repo']['ref']}' has no variable '{variable}'"])
     da = grid[variable]
     y_dim, x_dim = grid.attrs["spatial:dimensions"]
     catalog = CallerCatalog(
@@ -132,7 +132,7 @@ def _prepare(client: GrantClient, task: dict, plan: dict | None = None) -> Prepa
                      da.attrs.get("units"))  # fmt: skip
     rows = _weights(catalog, project, plan)
     log.info("%s on %s from %s at %s: %d weights (snapshot %s)", variable,
-             plan["grid_name"], spec["repo"], plan["repo_snapshot"], rows.num_rows,
+             plan["grid_name"], spec["repo"]["ref"], plan["repo_snapshot"], rows.num_rows,
              plan["weights_snapshot"])  # fmt: skip
     staging = tempfile.mkdtemp(prefix="mean-areal-")
     staged = stage_weights(da, rows, staging, y_dim)
@@ -141,7 +141,7 @@ def _prepare(client: GrantClient, task: dict, plan: dict | None = None) -> Prepa
         run_id=task["job"].replace("-", ""), producer=f"job:{task['job']}",
         keys=[str(k) for k in staged.location_keys],
         properties={
-            "teehr.repo": spec["repo"],
+            "teehr.repo": spec["repo"]["ref"],
             "teehr.repo-snapshot": plan["repo_snapshot"],
             "teehr.variable": variable,
             "teehr.grid-name": plan["grid_name"],

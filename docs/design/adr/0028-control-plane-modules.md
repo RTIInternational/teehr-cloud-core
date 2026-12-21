@@ -32,7 +32,7 @@ never names a module; modules import the platform and never each other.
 | Platform: core | Auth, projects and members, credentials and sessions, provisioning, jobs (start, limits, reconcile, logs, cancel), the shard queue (ADR-0017), the job grant API, `/runs` for every kind, staging, the registry | `auth`, `access`, `sessions`, `provisioning`, `routes/projects`, `kube`, `jobs/__init__`, `shards`, `routes/job_grants`, `routes/jobs`, `routes/runs`, `registry`, `modules`; pod side `jobs/__main__`, `jobs/grant`, `jobs/shard_queue`, `jobs/logship` |
 | Platform: warehouse | Datasets by type, domains and units, tables, reads and writes, write reports and the drain (ADR-0027), series inventories, **layers and their tiles** (ADR-0026) | `routes/datasets`, `routes/domains`, `routes/tiles`, `tiles`, `tables`, `drain`, `places`, `expressions`; pod side `jobs/reads`, `jobs/writes`, `jobs/tiles`, `jobs/drain` |
 | Evaluation | Evaluations, their runs' plans, results, tables and work files, **dashboards and their values** | `evaluations`, `incremental`, `dashboards`, `dashboard_spec`, `values`, `routes/evaluations`, `routes/evaluation_runs`, `routes/dashboards`, `jobs/run` |
-| Gridded | Weights and mean areal runs, reading Icechunk repos | `routes/gridded_runs`, `jobs/weights`, `jobs/mean_areal`, `jobs/repos` |
+| Gridded | The repo registry (repos and the writes ingests report), weights and mean areal runs, reading Icechunk repos | `routes/repos`, `routes/gridded_runs`, `jobs/weights`, `jobs/mean_areal`, `jobs/repos` |
 | Uploads | Loading users' files | `uploads`, `geofiles`, `routes/uploads`, `jobs/load` |
 
 The full list is the import contracts in `control-plane/pyproject.toml` (`[tool.importlinter]`); a test fails if a

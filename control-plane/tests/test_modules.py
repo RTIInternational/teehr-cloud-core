@@ -70,6 +70,7 @@ def test_only_the_named_modules_are_served():
     # The platform's: runs of the kinds served, and datasets and their tiles.
     assert paths["/v1/projects/{name}/runs"] == ["get", "post"]
     assert "/v1/projects/{name}/datasets/{dataset}/tiles" in paths
+    assert paths["/v1/projects/{name}/repos"] == ["get", "post"]
     assert "SpecJson" not in app["schemas"]
 
 
@@ -78,6 +79,7 @@ def test_without_a_kind_that_starts_at_post_runs_there_is_none():
     assert app["run_kinds"] == ["evaluation"]
     assert app["paths"]["/v1/projects/{name}/runs"] == ["get"]
     assert "/v1/projects/{name}/evaluations" in app["paths"]
+    assert not [p for p in app["paths"] if "/repos" in p]
 
 
 def test_an_unknown_module_stops_the_app():

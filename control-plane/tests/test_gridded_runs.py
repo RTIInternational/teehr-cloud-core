@@ -17,11 +17,13 @@ from src.jobs.grant import GrantClient, LoadFailed
 from src.jobs.writes import report
 from src.main import app
 from src.routes.gridded_runs import MeanArealRunCreate
-from tests.test_datasets import ALICE
+from tests.test_datasets import ALICE, ROOT
 from tests.test_datasets import tables as tables  # noqa: F401  (fixture)
 from tests.test_ingest import ALICE_NOW, grant_of
 from tests.test_ingest import jobs as jobs  # noqa: F401  (fixture)
 from tests.test_layers import create, layer, timeseries
+from tests.test_layers import public as public  # noqa: F401  (fixture)
+from tests.test_repos import register_repo
 from tests.test_uploads import staging as staging  # noqa: F401  (fixture)
 
 RUNS = "/v1/projects/flood/runs"
@@ -34,7 +36,8 @@ MEAN_AREAL = {
 
 
 @pytest.fixture
-def gridded(jobs):  # noqa: F811
+def gridded(client, tables, jobs):  # noqa: F811
+    assert register_repo(client, name=REPO).status_code == 201
     settings = app.dependency_overrides[get_settings]()
     app.dependency_overrides[get_settings] = lambda: dataclasses.replace(
         settings,
@@ -69,6 +72,11 @@ def test_weights_run_acts_as_its_caller(client, tables, gridded):  # noqa: F811
     assert (run["kind"], run["status"]) == ("weights", "queued")
     assert run["task"]["layer"] == "basins" and run["task"]["repo"] == REPO
     assert run["task"]["weights_method"] == "exactextract_coverage"
+    # What the run didn't say comes from the repo's entry.
+    assert (run["task"]["variable"], run["task"]["grid_name"]) == (
+        "RAINRATE",
+        "hawaii_grid",
+    )
 
     pod = kube.created[-1]["spec"]["template"]["spec"]
     container = pod["containers"][0]
@@ -85,7 +93,8 @@ def test_weights_run_acts_as_its_caller(client, tables, gridded):  # noqa: F811
     job = job_of(client, kube)
     task = job.task()
     spec = task["weights"]
-    assert task["kind"] == "weights" and spec["repo"] == REPO
+    assert task["kind"] == "weights"
+    assert spec["repo"] == {"project": "flood", "name": REPO, "ref": REPO}
     assert spec["layer"]["ref"] == "basins" and spec["layer"]["project"] == "flood"
     assert client.get(f"{RUNS}/{run['id']}", headers=ALICE).json()["status"] == (
         "running"
@@ -311,3 +320,33 @@ def test_a_one_segment_run_skips_the_queue():
     queue = mean_areal_job.SegmentQueue(GrantClient("http://unused", "g"), {})
     [result] = queue.run(Work(), [segment])
     assert ran == [segment] and result.attempt == 0 and result.error is None
+
+
+def test_a_run_is_checked_against_its_repos_entry(client, tables, gridded):  # noqa: F811
+    layer(client, name="basins")
+    timeseries(client, "basin_rain", location_layer="basins")
+    weights_dataset(client)
+
+    def refused(**fields):
+        resp = start(client, **{**MEAN_AREAL, **fields})
+        assert resp.status_code == 422, resp.text
+        return resp.json()["detail"]
+
+    assert "not a registered repo" in refused(repo="nwm31_forcing_short_range")
+    assert "no variable 'SNOW'" in refused(variable="SNOW")
+    assert "differs" in refused(grid_name="conus_grid")
+    late = refused(start="2027-06-01T00:00:00", end="2027-06-02T00:00:00")
+    assert "no steps written in the window" in late and "2026-12-31T23:00Z" in late
+    assert start(client, kind="weights", variable="SNOW").status_code == 422
+
+
+def test_a_public_repo_is_public_name(client, public, gridded):  # noqa: F811
+    resp = register_repo(client, name="aorc", project="public", headers=ROOT)
+    assert resp.status_code == 201, resp.text
+    layer(client, name="basins")
+    resp = start(client, repo="public.aorc")
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["task"]["repo"] == "public.aorc"
+    spec = job_of(client, gridded[0]).task()["weights"]
+    assert spec["repo"] == {"project": "public", "name": "aorc", "ref": "public.aorc"}
+    assert start(client, repo="aorc").status_code == 422

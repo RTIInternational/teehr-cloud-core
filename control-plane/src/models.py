@@ -573,6 +573,56 @@ class LayerTiles(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Repo(Base):
+    """An Icechunk repo registered in a project (ADR-0021): where it is and what it
+    holds, kept current by its ingest's write reports. A pointer: registering doesn't
+    create the repo, which its ingest builds in object storage."""
+
+    __tablename__ = "repos"
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(_fk("projects"))
+    name: Mapped[str] = mapped_column(String(200))
+    location: Mapped[str] = mapped_column(String(1024))
+    description: Mapped[str | None] = mapped_column(Text)
+    grid_name: Mapped[str | None] = mapped_column(String(60))
+    append_dim: Mapped[str] = mapped_column(String(64))
+    time_step: Mapped[str | None] = mapped_column(String(32))
+    # [{"name", "dims", "units", "long_name"}]: the variables along the append axis.
+    variables: Mapped[list[dict]] = mapped_column(JSON)
+    # The first and last written steps on the append axis; null when none are.
+    first_step: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_step: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RepoWrite(Base):
+    """One commit an ingest made to a repo, as it reported it."""
+
+    __tablename__ = "repo_writes"
+    __table_args__ = (Index("ix_repo_writes_repo_written_at", "repo_id", "written_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    repo_id: Mapped[uuid.UUID] = mapped_column(_fk("repos"))
+    mode: Mapped[str] = mapped_column(String(16))
+    snapshot_id: Mapped[str] = mapped_column(String(64))
+    # The window of append-axis steps the commit wrote.
+    first_step: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_step: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[list[str] | None] = mapped_column(JSON)
+    written_by: Mapped[str] = mapped_column(String(255))
+    written_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+
+
 class JobShard(Base):
     """One shard of a job's work, in the queue its pods work (ADR-0017): an
     evaluation run's observed keys, or a gridded run's segment.

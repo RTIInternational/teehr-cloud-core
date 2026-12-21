@@ -38,15 +38,16 @@ def build_weights(client: GrantClient, task: dict) -> dict:
     started = time.perf_counter()
     spec, project = task["weights"], task["project"]
     layer = spec["layer"]
-    session = open_repo(client, task, spec["repo"]).readonly_session(branch="main")
+    repo = open_repo(client, task, spec["repo"]["name"])
+    session = repo.readonly_session(branch="main")
     store = session.store
     grid_name = _grid_name(read.read_grid_spec(store).grid_name, spec.get("grid_name"))
     grid = read.open_data(store, decode_coords="all", chunks=None)
-    variable = spec.get("variable") or next(iter(grid.data_vars))
+    variable = spec["variable"]
     if variable not in grid.data_vars:
-        raise LoadFailed([f"'{spec['repo']}' has no variable '{variable}'"])
+        raise LoadFailed([f"'{spec['repo']['ref']}' has no variable '{variable}'"])
     y_dim, x_dim = grid.attrs["spatial:dimensions"]
-    log.info("grid %s from %s at %s (%s)", grid_name, spec["repo"],
+    log.info("grid %s from %s at %s (%s)", grid_name, spec["repo"]["ref"],
              session.snapshot_id, variable)  # fmt: skip
     # Before the coverage is computed, so a dataset it can't use fails the run early.
     name = _dataset(client, project, layer["ref"], grid_name, spec)
@@ -68,7 +69,7 @@ def build_weights(client: GrantClient, task: dict) -> dict:
             wh.catalog, project, {(grid_name, layer["ref"]): name},
             producer=f"job:{task['job']}", layer_snapshot=layer_snapshot,
             properties={
-                "teehr.repo": spec["repo"],
+                "teehr.repo": spec["repo"]["ref"],
                 "teehr.repo-snapshot": session.snapshot_id,
                 "teehr.min-coverage": str(spec["min_coverage"]),
             },
@@ -81,7 +82,7 @@ def build_weights(client: GrantClient, task: dict) -> dict:
     weighted = int(weights["location_key"].nunique())
     report(client, name, "overwrite", None, table.num_rows, snapshot,
            notes=[f"{layer['ref']} at snapshot {layer_snapshot} on {grid_name} from "
-                  f"{spec['repo']} at {session.snapshot_id}"])  # fmt: skip
+                  f"{spec['repo']['ref']} at {session.snapshot_id}"])  # fmt: skip
     seconds = round(time.perf_counter() - started, 1)
     log.info("wrote %d weights of %d polygons to %s (snapshot %s, %.1fs)",
              table.num_rows, weighted, name, snapshot, seconds)  # fmt: skip

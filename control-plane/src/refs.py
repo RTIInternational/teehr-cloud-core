@@ -32,14 +32,20 @@ def split(ref: str) -> tuple[str | None, str]:
     return None, ref
 
 
+def owner_of(
+    session: Session, project: Project, ref: str
+) -> tuple[Project | None, str]:
+    """The project a reference points into, seen from ``project`` (None if there's
+    none), and the name it gives there. Repos are referred to the same way."""
+    owner_name, name = split(ref)
+    if owner_name is None or owner_name == project.name:
+        return project, name
+    return session.scalar(select(Project).where(Project.name == owner_name)), name
+
+
 def resolve(session: Session, project: Project, ref: str) -> Resolved | None:
     """The dataset a reference names, seen from ``project``; None if there's none."""
-    owner_name, name = split(ref)
-    owner = (
-        project
-        if owner_name is None or owner_name == project.name
-        else session.scalar(select(Project).where(Project.name == owner_name))
-    )
+    owner, name = owner_of(session, project, ref)
     if owner is None:
         return None
     dataset = session.scalar(
@@ -64,7 +70,7 @@ def named(found: Resolved, prop: str) -> str | None:
 
 
 def qualify(owner: Project, current: Project, name: str) -> str:
-    """How ``current`` refers to dataset ``name`` of ``owner``."""
+    """How ``current`` refers to dataset (or repo) ``name`` of ``owner``."""
     return name if owner.id == current.id else f"{owner.name}.{name}"
 
 

@@ -137,3 +137,48 @@ def test_evaluation_jobs_are_renamed_and_back(tmp_path):
     assert kinds() == ["evaluation", "upload"]
     command.downgrade(cfg, "0029")
     assert kinds() == ["run", "upload"]
+
+
+def test_gridded_runs_name_their_repo_as_a_reference_and_back(tmp_path):
+    import json
+    import uuid
+
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'cp.db'}"
+    cfg = alembic_config(url)
+    command.upgrade(cfg, "0030")
+    engine = make_engine(url)
+    project = uuid.uuid4().hex
+    tasks = {"weights": {"repo": "nwm31", "layer": {"ref": "basins"}},
+             "evaluation": {"spec": {}}}  # fmt: skip
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO projects (id, name, kind, status, created_by) "
+                "VALUES (:p, 'flood', 'TENANT', 'READY', 'alice')"
+            ),
+            {"p": project},
+        )
+        for kind, task in tasks.items():
+            conn.execute(
+                text(
+                    "INSERT INTO runs (id, project_id, kind, status, task, created_by) "
+                    "VALUES (:id, :p, :kind, 'succeeded', :task, 'alice')"
+                ),
+                {"id": uuid.uuid4().hex, "p": project, "kind": kind,
+                 "task": json.dumps(task)},
+            )  # fmt: skip
+
+    def repos():
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT kind, task FROM runs ORDER BY kind"))
+            return {k: json.loads(t).get("repo") for k, t in rows}
+
+    command.upgrade(cfg, "0031")
+    assert repos() == {
+        "evaluation": None,
+        "weights": {"project": "public", "name": "nwm31", "ref": "public.nwm31"},
+    }
+    command.downgrade(cfg, "0030")
+    assert repos() == {"evaluation": None, "weights": "nwm31"}

@@ -4,7 +4,8 @@ A weights run builds a layer's coverage weights on a repo's grid into the layer'
 `weights` dataset on that grid (registered on first use, replaced whole by each run).
 A mean areal run averages a repo variable over a layer's polygons with those weights,
 for the written steps in a window, into a timeseries dataset keyed by the layer (the
-window's steps replaced in one commit). The job reads the repo with read-only
+window's steps replaced in one commit). The repo is a registered one (src.routes.repos),
+which the run is checked against when it starts; the job reads it with read-only
 credentials xpublish-api gives the caller, so only repos they may read can be used.
 Gridded runs are rows of ``runs`` (kind ``weights`` or ``mean_areal``), started with
 ``POST /v1/projects/{name}/runs`` and followed like every run (src.routes.runs); this
@@ -26,14 +27,14 @@ from src.dataset_types import TIMESERIES
 from src.delegation import Delegation, Sealer
 from src.errors import APIError
 from src.kube import Kube
-from src.models import Dataset, Job, Project, Run
+from src.models import Dataset, Job, Project, Repo, Run
 from src.refs import qualify
 from src.registry import JobKind, Module, RunKind
 from src.routes.datasets import find_layer, find_weights
 from src.routes.jobs import RunRecord, commit_with_job, start_caller_job
+from src.routes.repos import find_repo
+from src.routes.repos import router as repos_router
 from src.schemas import DATASET_REF_PATTERN, PROJECT_NAME_PATTERN, StrictInput
-
-REPO_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,199}$"
 
 
 class WeightsRunCreate(StrictInput):
@@ -42,8 +43,9 @@ class WeightsRunCreate(StrictInput):
 
     kind: Literal["weights"]
     repo: str = Field(
-        pattern=REPO_PATTERN,
-        description="The Icechunk repo whose grid the weights index (one you may read)",
+        pattern=DATASET_REF_PATTERN,
+        description="The registered repo whose grid the weights index (`<name>` or "
+        "`public.<name>`; one you may read)",
     )
     layer: str = Field(
         pattern=DATASET_REF_PATTERN,
@@ -83,8 +85,9 @@ class MeanArealRunCreate(StrictInput):
 
     kind: Literal["mean_areal"]
     repo: str = Field(
-        pattern=REPO_PATTERN,
-        description="The Icechunk repo the values come from (one you may read)",
+        pattern=DATASET_REF_PATTERN,
+        description="The registered repo the values come from (`<name>` or "
+        "`public.<name>`; one you may read)",
     )
     variable: str = Field(max_length=200, description="The repo variable averaged")
     dataset: str = Field(
@@ -133,9 +136,15 @@ class MeanArealRunCreate(StrictInput):
         return self
 
 
+def _aware(value: datetime) -> datetime:
+    """A stored time with its zone (SQLite drops it)."""
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
 def shown_task(task: dict) -> dict:
     """A gridded run's task as its run shows it: its datasets as references."""
     shown = dict(task)
+    shown["repo"] = task["repo"]["ref"]
     shown["layer"] = task["layer"]["ref"]
     if "weights" in task:
         shown["weights"] = [w["ref"] for w in task["weights"]]
@@ -185,7 +194,33 @@ def start(
     return run
 
 
+def _unprocessable(detail: str) -> APIError:
+    return APIError(status.HTTP_422_UNPROCESSABLE_CONTENT, detail)
+
+
+def _repo(session: Session, project: Project, body) -> tuple[dict, Repo, str]:
+    """The run's repo as its task names it, its entry, and its grid's name: the
+    repo's own, or the one given when the repo has none."""
+    owner, repo = find_repo(session, project, body.repo)
+    names = {v["name"] for v in repo.variables}
+    if body.variable is not None and body.variable not in names:
+        raise _unprocessable(
+            f"'{body.repo}' has no variable '{body.variable}' ({', '.join(sorted(names))})"
+        )
+    grid_name = repo.grid_name or body.grid_name
+    if grid_name is None:
+        raise _unprocessable(f"'{body.repo}' has no grid_name: give grid_name")
+    if body.grid_name not in (None, grid_name):
+        raise _unprocessable(
+            f"grid_name '{body.grid_name}' differs from '{body.repo}''s '{grid_name}'"
+        )
+    ref = {"project": owner.name, "name": repo.name,
+           "ref": qualify(owner, project, repo.name)}  # fmt: skip
+    return ref, repo, grid_name
+
+
 def _weights_task(session: Session, project: Project, body: WeightsRunCreate) -> dict:
+    repo_ref, repo, grid_name = _repo(session, project, body)
     found = find_layer(session, project, body.layer)
     layer = found.dataset
     if "geometry_hash" not in {c["name"] for c in layer.columns or []}:
@@ -195,20 +230,35 @@ def _weights_task(session: Session, project: Project, body: WeightsRunCreate) ->
             "column: register it again (and load its rows) to build weights",
         )
     return body.model_dump(exclude={"kind", "layer"}) | {
+        "repo": repo_ref,
+        "variable": body.variable or repo.variables[0]["name"],
+        "grid_name": grid_name,
         "layer": {
             "project": found.project.name,
             "name": layer.name,
             "ref": qualify(found.project, project, layer.name),
             "columns": layer.columns,
-        }
+        },
     }
 
 
 def _mean_areal_task(
     session: Session, project: Project, body: MeanArealRunCreate
 ) -> dict:
-    """The task: the dataset, its layer and the layer's weights the run may use (this
-    project's, then the layer's own project's), one per grid."""
+    """The task: the repo, the dataset, its layer and the layer's weights on the
+    repo's grid the run may use (this project's, then the layer's own project's)."""
+    repo_ref, repo, grid_name = _repo(session, project, body)
+    if repo.first_step is None or not (
+        body.start <= _aware(repo.last_step) and body.end >= _aware(repo.first_step)
+    ):
+        span = (
+            f"{repo.first_step:%Y-%m-%dT%H:%MZ} to {repo.last_step:%Y-%m-%dT%H:%MZ}"
+            if repo.first_step
+            else "nothing yet"
+        )
+        raise _unprocessable(
+            f"'{body.repo}' has no steps written in the window (it holds {span})"
+        )
     target = session.scalar(
         select(Dataset).where(
             Dataset.project_id == project.id, Dataset.name == body.dataset
@@ -235,22 +285,19 @@ def _mean_areal_task(
                 "ref": qualify(owner, project, w.name),
                 "layer": props["layer"], "grid_name": props["grid_name"],
             })  # fmt: skip
-    if body.grid_name is not None:
-        weights = {k: v for k, v in weights.items() if k == body.grid_name}
-    if not weights:
-        raise APIError(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"'{ref}' has no weights"
-            + (f" on grid {body.grid_name}" if body.grid_name else "")
-            + ": build them with a weights run",
+    if grid_name not in weights:
+        raise _unprocessable(
+            f"'{ref}' has no weights on grid {grid_name}: build them with a weights run"
         )
     return body.model_dump(mode="json", exclude={"kind"}) | {
+        "repo": repo_ref,
+        "grid_name": grid_name,
         "layer": {
             "project": found.project.name,
             "name": found.dataset.name,
             "ref": ref,
         },
-        "weights": list(weights.values()),
+        "weights": [weights[grid_name]],
     }
 
 
@@ -317,6 +364,7 @@ def _shown(run: Run) -> dict:
 
 MODULE = Module(
     "gridded",
+    routers=(repos_router,),
     job_kinds=(
         _job_kind("weights", "src.jobs.weights:build_weights"),
         _job_kind(

@@ -98,4 +98,8 @@ serves TEEHR first and the community second, and never writes to the warehouse.*
   stay on teehr-icechunk's `legacy` branch until v1 gridded replaces their legacy flows.
 - 2026-12-17 (teehr-hub#707): xpublish-api and `icechunk_access` read repos with the package's
   reader (`teehr_icechunk.read`), so the contract's names live only in the package.
+- 2026-12-21 (teehr-cloud-core#363): repos are registered in the control plane like datasets
+  (`/v1/projects/{name}/repos`): location, grid, variables and the steps written, from the
+  package's `repo_info`. Ingests report each commit, which keeps the entry current, and gridded
+  runs are checked against it. xpublish-api still lists repos by prefix and vends credentials.
 - Open: a formal spec repo with conformance cases if a second implementation appears.

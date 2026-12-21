@@ -14,6 +14,10 @@
   default `evaluation`, so it lists what it did before). A run shows its `kind`, and a gridded run its `task`.
 - A mean areal run of several segments fans out across pods like an evaluation run (ADR-0017): the shard queue now
   belongs to the job, so any job kind can use it.
+- Icechunk repos are registered in projects like datasets (`/v1/projects/{name}/repos`): where a repo is, its grid,
+  variables and the steps written. Ingests report each commit (`POST .../repos/{repo}/writes`), which keeps the entry
+  current. Gridded runs name a registered repo (`<name>` or `public.<name>`) and are checked against it when they
+  start: an unknown repo or variable, another grid or a window with nothing written is a 422, not a failed pod.
 
 ### What Changed
 - `control-plane/src/routes/runs.py`, `src/routes/gridded_runs.py`, `src/models.py`,
@@ -34,6 +38,12 @@
   `run_shards` becomes `job_shards` (keyed by job) and the plan moves from `runs` to `jobs`; queues of runs going
   during the upgrade move with them. `src/jobs/mean_areal.py`'s `SegmentQueue` is teehr-icechunk's `Runner` on that
   queue: each segment is written as its claim's attempt, so a pod that lost its claim adds nothing to the commit.
+- `control-plane/src/routes/repos.py`, `src/models.py`, `migrations/versions/0031_repos.py`: the gridded module's
+  `repos` and `repo_writes` tables and routes. Registering and reporting don't touch the repo: the ingest reads what
+  it holds (teehr-icechunk's `repo_info`) and sends it. Reports are for service accounts and platform admins, as
+  dataset write reports are. A run's task names its repo as `{project, name, ref}`, and a run that doesn't give
+  `variable` or `grid_name` takes them from the entry. xpublish-api is unchanged: it still lists repos by prefix and
+  vends their credentials, so jobs open a repo by its name there.
 - `control-plane/src/jobs/weights.py`, `src/jobs/repos.py`: the job reads the grid with teehr-icechunk's reader, the
   layer from the warehouse, and writes with teehr-core's `WeightsDatasets`. It opens repos with read-only credentials
   xpublish-api gives its caller (`/api/auth/icechunk-credentials`), refreshed before they expire; job pods still have
@@ -65,6 +75,8 @@
 
 ### Upgrading
 - Gridded runs need `GRIDDED_JOB_IMAGE` and `XPUBLISH_INTERNAL_URL`; without them `POST /runs` answers 503.
+- Gridded runs need their repo registered (teehr-hub's `v1-sync-repos` flow registers repos by name), and name a
+  repo in `public` as `public.<name>`.
 - Clients: the run response gains `kind` and `task` (additive); `GET /runs` lists evaluation runs as before unless
   `kind` asks for others.
 - teehr-core and teehr-icechunk are pinned to branch commits (teehr-core #50 plus segment attempts, teehr-icechunk
