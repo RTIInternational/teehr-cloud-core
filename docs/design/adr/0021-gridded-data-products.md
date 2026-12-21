@@ -101,5 +101,10 @@ serves TEEHR first and the community second, and never writes to the warehouse.*
 - 2026-12-21 (teehr-cloud-core#363): repos are registered in the control plane like datasets
   (`/v1/projects/{name}/repos`): location, grid, variables and the steps written, from the
   package's `repo_info`. Ingests report each commit, which keeps the entry current, and gridded
-  runs are checked against it. xpublish-api still lists repos by prefix and vends credentials.
+  runs are checked against it; a job refuses a repo served from anywhere but its registered
+  location. xpublish-api still lists repos by prefix and vends credentials.
+- 2026-12-21 (teehr-cloud-core#363): mean areal values, and the weights they use, are
+  control-plane runs, not Prefect flows (an exception to ADR-0019, noted there). The job is the
+  runner: it fans out over segments (ADR-0017) and writes through teehr-core
+  (`TimeseriesOutputs`, `WeightsDatasets`). Prefect flows submit the platform's runs.
 - Open: a formal spec repo with conformance cases if a second implementation appears.
