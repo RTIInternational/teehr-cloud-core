@@ -460,6 +460,15 @@ data:
                 "id.token.claim": "false",
                 "access.token.claim": "true"
               }
+            },
+            {
+              "name": "icechunk-read-only",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-hardcoded-role-mapper",
+              "consentRequired": false,
+              "config": {
+                "role": "icechunk-read-only"
+              }
             }
           ]
         }
