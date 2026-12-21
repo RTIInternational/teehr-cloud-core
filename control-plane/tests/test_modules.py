@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 APP = """
@@ -81,3 +82,20 @@ def test_an_unknown_module_stops_the_app():
     done = _app("gridded,nope")
     assert done.returncode != 0
     assert "Unknown modules ['nope']" in done.stderr
+
+
+def test_every_file_is_in_the_platform_or_one_module():
+    """So the import contracts (pyproject.toml) cover new files too."""
+    root = Path(__file__).parents[1]
+    contracts = tomllib.loads((root / "pyproject.toml").read_text())["tool"][
+        "importlinter"
+    ]["contracts"]
+    groups = [set(c["source_modules"]) for c in contracts]
+    files = {
+        ".".join(p.relative_to(root).with_suffix("").parts)
+        for p in (root / "src").rglob("*.py")
+    }
+    # The composition root, the one schema, and packages (their modules are listed).
+    left_out = {"src.main", "src.models", "src.jobs.__init__", "src.routes.__init__"}
+    for name in sorted(files - left_out):
+        assert sum(name in g for g in groups) == 1, name

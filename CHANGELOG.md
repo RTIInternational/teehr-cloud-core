@@ -47,6 +47,10 @@
 - `control-plane/src/config.py`, `manifests/configmap.yaml.tpl`: `CONTROL_PLANE_MODULES` (`var.controlPlane.modules`)
   says which modules a deployment serves; empty, every module. A module that's off has no routes, and its jobs and
   runs can't start.
+- `.github/workflows/control-plane-ci.yml`, `control-plane/pyproject.toml`: CI for the control plane (ruff, the
+  tests with the gridded extra, the contract snapshot, and that the main image starts without that extra), and
+  import-linter contracts for the module boundaries: the platform imports no module, and modules don't import each
+  other.
 - `control-plane/Dockerfile`, `garden.yaml`: the image is built a second time with `GRIDDED=1` (the `gridded` extra:
   teehr-icechunk), as `teehr-control-plane-gridded`, which gridded jobs run from (`GRIDDED_JOB_IMAGE`).
 - `xpublish-api/manifests/configmap.yaml.tpl`: accepts tokens for `teehr-control-plane-jobs`.

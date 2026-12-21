@@ -209,7 +209,10 @@ def locations() -> None:
     write(
         "15_gauge_points.csv",
         "site_no,station_nm,dec_lat_va,dec_long_va,huc_cd",
-        [f'{g[0]},"{g[1]}",{g[3]},{g[2]},{h}' for g, h in zip(GAUGES, HUCS)],
+        [
+            f'{g[0]},"{g[1]}",{g[3]},{g[2]},{h}'
+            for g, h in zip(GAUGES, HUCS, strict=True)
+        ],
     )
     # 16. Crosswalk USGS site -> NWM feature id (teehr's column names).
     write(
@@ -241,7 +244,10 @@ def contract() -> None:
     write(
         "19_non_iso_times.csv",
         "site_no,datetime,discharge",
-        [f"{SITES[0]},{T0 + timedelta(hours=i):%m/%d/%Y %H:%M},{flow(i, 0)}" for i in range(24)],
+        [
+            f"{SITES[0]},{T0 + timedelta(hours=i):%m/%d/%Y %H:%M},{flow(i, 0)}"
+            for i in range(24)
+        ],
     )
 
 

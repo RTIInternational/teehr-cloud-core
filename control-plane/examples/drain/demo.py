@@ -74,7 +74,10 @@ def main(project: str, user: str) -> None:
     projects = f"https://control-plane.{HOST}/v1/projects"
     token = sign_in(user)
     auth = {"Authorization": f"Bearer {token}"}
-    if httpx.get(f"{projects}/{project}", headers=auth, verify=False).status_code == 404:
+    if (
+        httpx.get(f"{projects}/{project}", headers=auth, verify=False).status_code
+        == 404
+    ):
         check(httpx.post(projects, json={"name": project}, headers=auth, verify=False))
         print(f"✓ project {project}")
         token = sign_in(user)  # a token with the new project's role
@@ -106,9 +109,15 @@ def main(project: str, user: str) -> None:
     wait_for(f"{INVENTORY} filled", lambda: inventory_months(api) == {"2026-01"})
     wait_for(f"{LAYER}'s tiles built", tiles_current)
 
-    check(api.post(f"/datasets/{OBS}/data", json=values(datetime(2026, 2, 1, tzinfo=UTC), 3)))
-    wait_for(f"{INVENTORY} followed a later write",
-             lambda: inventory_months(api) == {"2026-01", "2026-02"})
+    check(
+        api.post(
+            f"/datasets/{OBS}/data", json=values(datetime(2026, 2, 1, tzinfo=UTC), 3)
+        )
+    )
+    wait_for(
+        f"{INVENTORY} followed a later write",
+        lambda: inventory_months(api) == {"2026-01", "2026-02"},
+    )
     writes = api.get(f"/datasets/{OBS}/writes").json()
     print(f"✓ {OBS}: {len(writes)} writes recorded")
 
