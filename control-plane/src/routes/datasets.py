@@ -114,8 +114,8 @@ from src.routes.projects import (
     ProjectName,
     SessionDep,
     SettingsDep,
-    _authorize,
-    _errors,
+    authorize,
+    error_responses,
 )
 from src.schemas import (
     PROJECT_NAME_PATTERN,
@@ -205,7 +205,7 @@ def _dataset(session: Session, project: Project, name: str) -> Dataset:
     return dataset
 
 
-def _require_tables(tables: Tables | None) -> Tables:
+def require_tables(tables: Tables | None) -> Tables:
     if tables is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -233,14 +233,14 @@ def _forbidden(project: Project, my_role: Role | None, needed: Role) -> APIError
     )
 
 
-def _authorize_dataset_op(
+def authorize_dataset_op(
     session: Session,
     name: str,
     identity: Identity,
     settings: Settings,
     min_role: Role,
 ) -> tuple[Project, Role | None]:
-    project, my_role = _authorize(session, name, identity, settings, min_role)
+    project, my_role = authorize(session, name, identity, settings, min_role)
     if project.status != ProjectStatus.READY:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -316,7 +316,7 @@ def _commit_new(session: Session, *datasets: Dataset) -> None:
     "",
     status_code=status.HTTP_201_CREATED,
     operation_id="create_dataset",
-    responses=_errors(401, 403, 404, 409, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 502, 503),
 )
 def create_dataset(
     name: ProjectName,
@@ -334,24 +334,24 @@ def create_dataset(
     default) are a test path: only platform admins may register them, unless
     UNTYPED_DATASETS_FOR_MEMBERS is on.
     """
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
     if isinstance(body, TimeseriesCreate):
         return _create_timeseries(
-            body, project, my_role, session, identity, _require_tables(tables)
+            body, project, my_role, session, identity, require_tables(tables)
         )
     if isinstance(body, LayerCreate | CrosswalkCreate):
         return _create_layer_or_crosswalk(
-            body, project, my_role, session, identity, _require_tables(tables)
+            body, project, my_role, session, identity, require_tables(tables)
         )
     if isinstance(body, DerivedCreate):
         return _create_derived(
-            body, project, my_role, session, identity, _require_tables(tables)
+            body, project, my_role, session, identity, require_tables(tables)
         )
     if isinstance(body, WeightsCreate):
         return _create_weights(
-            body, project, my_role, session, identity, _require_tables(tables)
+            body, project, my_role, session, identity, require_tables(tables)
         )
     if not (
         settings.untyped_datasets_for_members
@@ -372,7 +372,7 @@ def _create_table_dataset(
     identity: Identity,
     tables: Tables | None,
 ) -> DatasetOut:
-    tables = _require_tables(tables)
+    tables = require_tables(tables)
     if _exists(session, project, body.name):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -424,7 +424,7 @@ def _timeseries_metadata(
             "an instant period goes with statistic inst, and only with it"
         )
     if body.location_layer:
-        _layer(session, project, body.location_layer)
+        find_layer(session, project, body.location_layer)
     metadata = {
         "role": body.role,
         "variable": variable.name,
@@ -601,7 +601,7 @@ def _new_inventory(
 @router.put(
     "/{dataset}/inventory",
     operation_id="ensure_inventory",
-    responses=_errors(401, 403, 404, 409, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 502, 503),
 )
 def ensure_inventory(
     name: ProjectName,
@@ -614,10 +614,10 @@ def ensure_inventory(
     """Make sure a timeseries has its series inventory (ADR-0023), creating it if it
     hasn't: for timeseries registered before inventories were. Returns the inventory,
     empty until it's refreshed (after the timeseries' next write)."""
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
-    tables = _require_tables(tables)
+    tables = require_tables(tables)
     record = _dataset(session, project, dataset)
     if record.kind != TIMESERIES:
         raise _unprocessable(f"'{record.name}' isn't a timeseries")
@@ -646,7 +646,7 @@ def ensure_inventory(
     return DatasetOut.model_validate(inventory)
 
 
-def _layer(session: Session, project: Project, ref: str):
+def find_layer(session: Session, project: Project, ref: str):
     """The layer a reference names, or 422."""
     found = resolve(session, project, ref)
     if found is None or found.dataset.kind != LAYER:
@@ -791,14 +791,14 @@ def _create_weights(
 ) -> DatasetOut:
     """A layer's coverage weights on a grid: its columns from teehr-core, its layer,
     grid and method in its metadata. Empty until a build fills it."""
-    found = _layer(session, project, body.layer)
+    found = find_layer(session, project, body.layer)
     if _exists(session, project, body.name):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Dataset '{body.name}' already exists",
         )
     layer = qualify(found.project, project, found.dataset.name)
-    same = _weights(session, project, layer, body.grid_name)
+    same = find_weights(session, project, layer, body.grid_name)
     if same:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -837,7 +837,7 @@ def _create_weights(
     return DatasetOut.model_validate(dataset)
 
 
-def _weights(
+def find_weights(
     session: Session,
     project: Project,
     layer: str | None = None,
@@ -865,7 +865,7 @@ def _drop_quietly(tables: Tables, identity: Identity, project: Project, name: st
         pass
 
 
-@router.get("", operation_id="list_datasets", responses=_errors(401, 404, 503))
+@router.get("", operation_id="list_datasets", responses=error_responses(401, 404, 503))
 def list_datasets(
     name: ProjectName,
     session: SessionDep,
@@ -886,14 +886,14 @@ def list_datasets(
     ] = None,
 ) -> list[DatasetOut]:
     """The project's datasets, by name. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ, metadata=True)
+    project, _ = authorize(session, name, identity, settings, Role.READ, metadata=True)
     if layer is not None or grid_name is not None:
         if kind not in (None, WEIGHTS):
             return []
         if layer is not None:
-            found = _layer(session, project, layer)
+            found = find_layer(session, project, layer)
             layer = qualify(found.project, project, found.dataset.name)
-        rows = _weights(session, project, layer, grid_name)
+        rows = find_weights(session, project, layer, grid_name)
     else:
         query = select(Dataset).where(Dataset.project_id == project.id)
         if kind is not None:
@@ -902,7 +902,9 @@ def list_datasets(
     return [DatasetOut.model_validate(d) for d in rows]
 
 
-@router.get("/{dataset}", operation_id="get_dataset", responses=_errors(401, 404, 503))
+@router.get(
+    "/{dataset}", operation_id="get_dataset", responses=error_responses(401, 404, 503)
+)
 def get_dataset(
     name: ProjectName,
     dataset: DatasetName,
@@ -910,12 +912,14 @@ def get_dataset(
     identity: IdentityDep,
     settings: SettingsDep,
 ) -> DatasetOut:
-    project, _ = _authorize(session, name, identity, settings, Role.READ, metadata=True)
+    project, _ = authorize(session, name, identity, settings, Role.READ, metadata=True)
     return DatasetOut.model_validate(_dataset(session, project, dataset))
 
 
 @router.patch(
-    "/{dataset}", operation_id="update_dataset", responses=_errors(401, 403, 404, 503)
+    "/{dataset}",
+    operation_id="update_dataset",
+    responses=error_responses(401, 403, 404, 503),
 )
 def update_dataset(
     name: ProjectName,
@@ -926,7 +930,7 @@ def update_dataset(
     settings: SettingsDep,
 ) -> DatasetOut:
     """Change a dataset's description (the record only: the table is untouched)."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     record = _dataset(session, project, dataset)
     for field_name, value in body.model_dump(exclude_unset=True).items():
         setattr(record, field_name, value)
@@ -939,7 +943,7 @@ def update_dataset(
     "/{dataset}",
     status_code=status.HTTP_204_NO_CONTENT,
     operation_id="delete_dataset",
-    responses=_errors(401, 403, 404, 409, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 502, 503),
 )
 def delete_dataset(
     name: ProjectName,
@@ -955,10 +959,10 @@ def delete_dataset(
     Deleting a timeseries also deletes its series table once no other timeseries
     uses it; a series table still in use can't be deleted on its own.
     """
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.ADMIN
     )
-    tables = _require_tables(tables)
+    tables = require_tables(tables)
     record = _dataset(session, project, dataset)
     used_by = referrers(session, project, record.name)
     if used_by:
@@ -1076,7 +1080,7 @@ def _unprocessable(detail: str) -> HTTPException:
     "/{dataset}/data",
     status_code=status.HTTP_201_CREATED,
     operation_id="write_dataset",
-    responses=_errors(401, 403, 404, 409, 413, 415, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 413, 415, 502, 503),
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -1156,10 +1160,10 @@ def write_dataset(
     not yet in its series table are added there first (with the dataset's default
     layer; existing series rows are left alone).
     """
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
-    tables = _require_tables(tables)
+    tables = require_tables(tables)
     record = _dataset(session, project, dataset)
     typed = record.kind in TYPED
     # Typed datasets upsert on their key; one without a key (percentiles, weights)
@@ -1408,7 +1412,7 @@ def _location_notes(
                 group.add(key)
     notes = []
     for ref, wanted in sorted(by_layer.items()):
-        found = _layer(session, project, ref)
+        found = find_layer(session, project, ref)
         if not wanted:
             continue
         missing = _missing(
@@ -1474,7 +1478,7 @@ def _add_series(
 @router.get(
     "/{dataset}/writes",
     operation_id="list_dataset_writes",
-    responses=_errors(401, 404, 503),
+    responses=error_responses(401, 404, 503),
 )
 def list_dataset_writes(
     name: ProjectName,
@@ -1485,7 +1489,7 @@ def list_dataset_writes(
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
 ) -> list[WriteOut]:
     """The dataset's writes through the API, newest first."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     record = _dataset(session, project, dataset)
     rows = session.scalars(
         select(DatasetWrite)
@@ -1501,7 +1505,7 @@ def list_dataset_writes(
     operation_id="report_dataset_write",
     status_code=status.HTTP_201_CREATED,
     responses={
-        **_errors(401, 403, 404, 409, 502, 503),
+        **error_responses(401, 403, 404, 409, 502, 503),
         200: {
             "model": WriteOut,
             "description": "Already reported: the write as recorded",
@@ -1529,7 +1533,7 @@ def report_dataset_write(
     For producers (service accounts, ADR-0020) and platform admins: everyone else's
     writes go through the API and are recorded already.
     """
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
     if not (
@@ -1541,7 +1545,7 @@ def report_dataset_write(
             "Only service accounts and platform admins report writes: writes through "
             "the API are recorded already",
         )
-    tables = _require_tables(tables)
+    tables = require_tables(tables)
     record = _dataset(session, project, dataset)
     try:
         write, new = record_reported(
@@ -1585,7 +1589,7 @@ def _columns(raw: str | None, declared: list[dict]) -> tuple[str, ...] | None:
     operation_id="read_dataset",
     response_model=DataPageOut,
     responses={
-        **_errors(400, 401, 403, 404, 409, 410, 502, 503),
+        **error_responses(400, 401, 403, 404, 409, 410, 502, 503),
         200: {
             "description": (
                 "A page of rows: JSON by default, or Arrow / Parquet when the "
@@ -1660,7 +1664,7 @@ def read_dataset(
     landing meanwhile don't shift or duplicate rows. For bulk reads use Arrow or
     Parquet; large exports belong in jobs.
     """
-    return _read_dataset(
+    return read_dataset_rows(
         request, name, dataset, session, identity, settings, tables,
         columns=columns, filter=filter, limit=limit, cursor=cursor, count=count,
         bbox=bbox, unit=unit,
@@ -1699,7 +1703,7 @@ def _catalog_errors(
     "/{dataset}/distinct",
     operation_id="read_dataset_distinct",
     response_model=DistinctOut,
-    responses=_errors(400, 401, 403, 404, 409, 502, 503),
+    responses=error_responses(400, 401, 403, 404, 409, 502, 503),
 )
 def read_dataset_distinct(
     name: ProjectName,
@@ -1719,13 +1723,13 @@ def read_dataset_distinct(
     """The distinct combinations of ``columns`` among the rows the filter keeps, with
     their row counts: e.g. the values for a dashboard's filter options. At most the
     JSON page size of them; narrow the filter or the columns for more."""
-    return _distinct(
+    return distinct_rows(
         name, dataset, session, identity, settings, tables, columns=columns,
         filter=filter,
     )  # fmt: skip
 
 
-def _distinct(
+def distinct_rows(
     name: str,
     dataset: str,
     session: Session,
@@ -1744,10 +1748,10 @@ def _distinct(
     a large table is scanned once per question, not per request. The caller is
     authorized first either way.
     """
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.READ
     )
-    tables = _require_tables(tables)
+    tables = require_tables(tables)
     record = _dataset(session, project, dataset)
     declared = record.columns or []
     selected = _columns(columns, declared)
@@ -1807,7 +1811,7 @@ def _distinct(
     "/{dataset}/coverage",
     operation_id="read_dataset_coverage",
     response_model=CoverageOut,
-    responses=_errors(401, 403, 404, 502, 503),
+    responses=error_responses(401, 403, 404, 502, 503),
 )
 def read_dataset_coverage(
     name: ProjectName,
@@ -1821,10 +1825,10 @@ def read_dataset_coverage(
     files and size, each timestamp column's first and last value, rows per month (or
     year) partition, and when it last changed. For a catalog of datasets; to list a
     column's values, use `distinct`."""
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.READ
     )
-    tables = _require_tables(tables)
+    tables = require_tables(tables)
     record = _dataset(session, project, dataset)
     with _catalog_errors(project, my_role, record.name):
         snapshot = tables.current_snapshot(identity.token, project.name, record.name)
@@ -1941,7 +1945,7 @@ def _converted(rows: pa.Table, factors: dict[str, Factor]) -> pa.Table:
     return rows
 
 
-def _read_dataset(
+def read_dataset_rows(
     request: Request,
     name: str,
     dataset: str,
@@ -1963,10 +1967,10 @@ def _read_dataset(
     """:func:`read_dataset`, with ``place`` giving each page's rows a geometry
     (a run's results with ``output.geometry``): then JSON rows carry GeoJSON
     geometry, GeoJSON is a feature collection, Arrow and Parquet are geo-tagged."""
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.READ
     )
-    tables = _require_tables(tables)
+    tables = require_tables(tables)
     record = _dataset(session, project, dataset)
     declared = record.columns or []
     selected = _columns(columns, declared)

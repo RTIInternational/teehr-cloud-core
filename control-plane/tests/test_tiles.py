@@ -60,7 +60,7 @@ class Warehouse:
 
 def run_tiles_job(client, kube, store, monkeypatch) -> dict:
     """Run the latest tiles job as its pod would, with tippecanoe stood in for."""
-    monkeypatch.setattr("src.jobs.run.open_warehouse", lambda c, t: Warehouse())
+    monkeypatch.setattr("src.jobs.reads.open_warehouse", lambda c, t: Warehouse())
 
     def built(source, out, layer_name, kind):
         assert source.stat().st_size > 0 and kind == "point"
@@ -192,7 +192,7 @@ def test_a_token_without_the_project_role_is_refused(client, tables, jobs, store
 
 def stand_ins(store, monkeypatch, fail=False):
     """The job's warehouse, tippecanoe and presigned PUT, as in run_tiles_job."""
-    monkeypatch.setattr("src.jobs.run.open_warehouse", lambda c, t: Warehouse())
+    monkeypatch.setattr("src.jobs.reads.open_warehouse", lambda c, t: Warehouse())
 
     def built(source, out, layer_name, kind):
         if fail:

@@ -258,7 +258,7 @@ def lake(client, datasets, jobs, staging, monkeypatch):  # noqa: F811
     monkeypatch.setattr(GrantClient, "get",
                         lambda self, url: staging.objects[key(url)])  # fmt: skip
     monkeypatch.setattr(
-        "src.jobs.run.open_warehouse", lambda client, task: FakeWarehouse(store)
+        "src.jobs.reads.open_warehouse", lambda client, task: FakeWarehouse(store)
     )
     # The job writes its tables itself (ADR-0016), to the same fake tables.
     monkeypatch.setattr(

@@ -39,10 +39,10 @@ from src.models import Dataset, Job, JobStatus, LayerTiles, Project, Role
 from src.routes.datasets import (
     DatasetName,
     TablesDep,
-    _authorize_dataset_op,
     _catalog_errors,
     _dataset,
-    _require_tables,
+    authorize_dataset_op,
+    require_tables,
 )
 from src.routes.jobs import commit_with_job, require_token_role, start_caller_job
 from src.routes.projects import (
@@ -50,8 +50,8 @@ from src.routes.projects import (
     ProjectName,
     SessionDep,
     SettingsDep,
-    _authorize,
-    _errors,
+    authorize,
+    error_responses,
 )
 from src.schemas import TilesBuildOut
 from src.staging import StagedMissing, Staging, get_tiles
@@ -105,7 +105,7 @@ def _snapshot(tables, identity, project, my_role, record) -> int | None:
     operation_id="build_layer_tiles",
     response_model=TilesBuildOut,
     responses={
-        **_errors(401, 403, 404, 409, 429, 502, 503),
+        **error_responses(401, 403, 404, 409, 429, 502, 503),
         202: {"description": "A build started, or one is going"},
     },
 )
@@ -129,7 +129,7 @@ def build_layer_tiles(
     build, polled with `GET …/tiles`. When they're already of the table's current
     snapshot, nothing starts (200) unless `force` (after a change to how tiles are
     built); when a build is going, that one is returned (202)."""
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
     require_token_role(project, my_role, identity, settings, "build")
@@ -138,7 +138,7 @@ def build_layer_tiles(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Tiles aren't configured"
         )
     record = _layer(session, project, dataset)
-    snapshot = _snapshot(_require_tables(tables), identity, project, my_role, record)
+    snapshot = _snapshot(require_tables(tables), identity, project, my_role, record)
     going = _builds(session, record, ACTIVE).first()
     if going is not None:
         _sync(session, kube, going)
@@ -180,7 +180,7 @@ def build_layer_tiles(
     "/{dataset}/tiles",
     operation_id="get_layer_tiles",
     response_model=TilesBuildOut,
-    responses=_errors(401, 403, 404, 503),
+    responses=error_responses(401, 403, 404, 503),
 )
 def get_layer_tiles(
     name: ProjectName,
@@ -193,7 +193,7 @@ def get_layer_tiles(
 ) -> TilesBuildOut:
     """The layer's latest tiles build: going, failed (with why), or done, and whether
     it's of the table's current snapshot. 404 if none was ever started."""
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.READ
     )
     record = _layer(session, project, dataset)
@@ -202,7 +202,7 @@ def get_layer_tiles(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No tiles build yet")
     if build.status in ACTIVE:
         _sync(session, kube, build)
-    snapshot = _snapshot(_require_tables(tables), identity, project, my_role, record)
+    snapshot = _snapshot(require_tables(tables), identity, project, my_role, record)
     return _out(build, snapshot)
 
 
@@ -233,7 +233,7 @@ def _range(header: str | None, size: int) -> tuple[int, int] | None:
     operation_id="read_layer_tiles",
     response_class=Response,
     responses={
-        **_errors(401, 403, 404, 503),
+        **error_responses(401, 403, 404, 503),
         416: {"description": "The Range is outside the archive"},
         200: {"content": {PMTILES: {}}, "description": "The whole archive"},
         206: {"content": {PMTILES: {}}, "description": "The bytes the Range asks for"},
@@ -252,7 +252,7 @@ def read_layer_tiles(
     """The layer's vector tiles, a PMTiles archive, to anyone who can read the layer:
     whole, or the bytes a `Range` asks for (maps read it so, with MapLibre and the
     `pmtiles` library). The ETag is the build; 404 until tiles are built."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     if store is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Tiles aren't configured"

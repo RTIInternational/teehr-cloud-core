@@ -66,8 +66,8 @@ from src.routes.projects import (
     ProjectName,
     SessionDep,
     SettingsDep,
-    _authorize,
-    _errors,
+    authorize,
+    error_responses,
 )
 from src.schemas import IngestRequest, LogsOut, UploadCreate, UploadOut
 from src.staging import StagedMissing, Staging, get_staging
@@ -113,7 +113,7 @@ def _upload(session: Session, project: Project, upload_id: uuid.UUID) -> Upload:
     "",
     status_code=status.HTTP_201_CREATED,
     operation_id="create_upload",
-    responses=_errors(401, 403, 404, 503),
+    responses=error_responses(401, 403, 404, 503),
 )
 def create_upload(
     name: ProjectName,
@@ -124,7 +124,7 @@ def create_upload(
     staging: StagingDep,
 ) -> UploadOut:
     """Start an upload: returns a URL to PUT the file to (valid for an hour)."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     staging = _require_staging(staging)
     fmt = body.format or detect_format(body.filename)
     allowed = KIND_FORMATS[body.kind]
@@ -161,7 +161,7 @@ def create_upload(
     return out
 
 
-@router.get("", operation_id="list_uploads", responses=_errors(401, 404))
+@router.get("", operation_id="list_uploads", responses=error_responses(401, 404))
 def list_uploads(
     name: ProjectName,
     session: SessionDep,
@@ -171,7 +171,7 @@ def list_uploads(
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
 ) -> list[UploadOut]:
     """The project's uploads, newest first."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     rows = session.scalars(
         select(Upload)
         .where(Upload.project_id == project.id)
@@ -184,7 +184,9 @@ def list_uploads(
     return [UploadOut.model_validate(u) for u in uploads]
 
 
-@router.get("/{upload_id}", operation_id="get_upload", responses=_errors(401, 404))
+@router.get(
+    "/{upload_id}", operation_id="get_upload", responses=error_responses(401, 404)
+)
 def get_upload(
     name: ProjectName,
     upload_id: UploadId,
@@ -193,7 +195,7 @@ def get_upload(
     settings: SettingsDep,
     kube: KubeDep,
 ) -> UploadOut:
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     upload = _upload(session, project, upload_id)
     _sync(session, kube, upload)
     return UploadOut.model_validate(upload)
@@ -202,7 +204,7 @@ def get_upload(
 @router.post(
     "/{upload_id}/inspect",
     operation_id="inspect_upload",
-    responses=_errors(401, 403, 404, 409, 413, 503),
+    responses=error_responses(401, 403, 404, 409, 413, 503),
 )
 def inspect_upload(
     name: ProjectName,
@@ -219,7 +221,7 @@ def inspect_upload(
     """Read the start of the uploaded file and propose how it maps to a dataset
     of the upload's kind. Can be repeated (e.g. after uploading a corrected file,
     or for another layer of a GeoPackage)."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     staging = _require_staging(staging)
     upload = _upload(session, project, upload_id)
     if upload.status in (*ACTIVE, UploadStatus.SUCCEEDED):
@@ -669,7 +671,7 @@ def _timeseries_problems(
     "/{upload_id}/ingest",
     status_code=status.HTTP_202_ACCEPTED,
     operation_id="ingest_upload",
-    responses=_errors(401, 403, 404, 409, 429, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 429, 502, 503),
 )
 def ingest_upload(
     name: ProjectName,
@@ -685,7 +687,7 @@ def ingest_upload(
     """Confirm (or change) the mapping and say which dataset to load into, then
     start the load. Everything wrong is reported at once (422) before anything
     starts; the load itself checks the whole file before writing any of it."""
-    project, my_role = _authorize(session, name, identity, settings, Role.WRITE)
+    project, my_role = authorize(session, name, identity, settings, Role.WRITE)
     require_token_role(project, my_role, identity, settings, "load")
     if kube is None or delegation is None or sealer is None:
         raise HTTPException(
@@ -723,7 +725,7 @@ def ingest_upload(
     "/{upload_id}/logs",
     operation_id="read_upload_logs",
     response_model=LogsOut,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def read_upload_logs(
     name: ProjectName,
@@ -739,7 +741,7 @@ def read_upload_logs(
 ):
     """A load's log, oldest first. Poll with ``after`` (the last line's ``id``) to
     follow it until ``ended``. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     upload = _upload(session, project, upload_id)
     _sync(session, kube, upload)
     lines = job_logs.read(session, upload.job_id, after, limit) if upload.job_id else []
@@ -750,7 +752,7 @@ def read_upload_logs(
 @router.post(
     "/{upload_id}/cancel",
     operation_id="cancel_upload",
-    responses=_errors(401, 403, 404, 409, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 502, 503),
 )
 def cancel_upload(
     name: ProjectName,
@@ -761,7 +763,7 @@ def cancel_upload(
     kube: KubeDep,
 ) -> UploadOut:
     """Stop a load. Rows it already wrote stay (each chunk is its own write)."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     upload = _upload(session, project, upload_id)
     job = session.get(Job, upload.job_id) if upload.job_id else None
     if upload.status not in ACTIVE or job is None or job.status not in ACTIVE_JOBS:
@@ -790,7 +792,7 @@ def cancel_upload(
     "/{upload_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     operation_id="delete_upload",
-    responses=_errors(401, 403, 404, 409, 503),
+    responses=error_responses(401, 403, 404, 409, 503),
 )
 def delete_upload(
     name: ProjectName,
@@ -801,7 +803,7 @@ def delete_upload(
     staging: StagingDep,
 ) -> Response:
     """Delete an upload and its staged file (not data already loaded)."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     staging = _require_staging(staging)
     upload = _upload(session, project, upload_id)
     if upload.status in ACTIVE:

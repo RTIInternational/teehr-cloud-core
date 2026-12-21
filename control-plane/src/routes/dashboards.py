@@ -23,8 +23,8 @@ from src.routes.projects import (
     ProjectName,
     SessionDep,
     SettingsDep,
-    _authorize,
-    _errors,
+    authorize,
+    error_responses,
 )
 from src.schemas import ValidationProblem
 from src.tables import TableError, TableForbidden, TableMissing, Tables, get_tables
@@ -180,13 +180,13 @@ def _not_found() -> HTTPException:
     operation_id="list_dashboards",
     response_model=list[DashboardOut],
     response_model_exclude_none=True,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def list_dashboards(
     name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ):
     """The project's saved dashboards (without their specs). Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     rows = session.scalars(
         select(Dashboard)
         .where(Dashboard.project_id == project.id)
@@ -199,7 +199,7 @@ def list_dashboards(
     "/validate",
     operation_id="validate_dashboard",
     response_model=DashboardCheckOut,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def validate_dashboard(
     name: ProjectName,
@@ -212,7 +212,7 @@ def validate_dashboard(
     saving would (200 either way), and say which run each evaluation would show, so
     an editor can preview a spec before it's saved. Warnings name columns and levels
     the spec uses that those runs' results don't have. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     try:
         parsed = load_dashboard(spec)
     except ValidationError as exc:
@@ -241,7 +241,7 @@ def validate_dashboard(
     "/values",
     operation_id="dashboard_values",
     response_model=ValuesOut,
-    responses=_errors(401, 403, 404, 502, 503),
+    responses=error_responses(401, 403, 404, 502, 503),
 )
 def dashboard_values(
     name: ProjectName,
@@ -255,7 +255,7 @@ def dashboard_values(
     datasets, over the period, in one unit, read as you. Each dataset gives at most
     20,000 values (its lowest and highest per time bucket beyond: ``thinned``).
     Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     try:
         values = Values.model_validate(body.values)
     except ValidationError as exc:
@@ -295,7 +295,7 @@ def dashboard_values(
     "/{dashboard}",
     operation_id="get_dashboard",
     response_model=DashboardOut,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def get_dashboard(
     name: ProjectName,
@@ -306,7 +306,7 @@ def get_dashboard(
 ):
     """A saved dashboard: its spec, and the run each evaluation it reads shows.
     Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     found = dashboards.get_dashboard(session, project, dashboard)
     if found is None:
         raise _not_found()
@@ -319,7 +319,7 @@ def get_dashboard(
     response_model=DashboardOut,
     responses={
         201: {"model": DashboardOut, "description": "Saved as a new dashboard"},
-        **_errors(401, 403, 404),
+        **error_responses(401, 403, 404),
     },  # fmt: skip
 )
 def save_dashboard(
@@ -334,7 +334,7 @@ def save_dashboard(
     """Create or update a dashboard (422 with every problem: the spec's, or
     evaluations and runs it names that aren't in the project). A spec that means
     the same as the saved one keeps its version. Needs the write role."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     try:
         saved, created = dashboards.save_dashboard(
             session, project, dashboard, spec, identity.subject
@@ -355,7 +355,7 @@ def save_dashboard(
     "/{dashboard}",
     operation_id="delete_dashboard",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=_errors(401, 403, 404),
+    responses=error_responses(401, 403, 404),
 )
 def delete_dashboard(
     name: ProjectName,
@@ -366,7 +366,7 @@ def delete_dashboard(
 ):
     """Delete a dashboard (the evaluations and runs it reads stay). Needs the write
     role."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     found = dashboards.get_dashboard(session, project, dashboard)
     if found is None:
         raise _not_found()

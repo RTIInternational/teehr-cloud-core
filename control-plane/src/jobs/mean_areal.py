@@ -26,11 +26,10 @@ from typing import Any
 import pandas as pd
 import pyarrow as pa
 
-from src.jobs.grant import GrantClient, LoadFailed
-from src.jobs.load import _described, _units
+from src.jobs.grant import GrantClient, LoadFailed, check_units, describe_dataset
 from src.jobs.reads import CallerCatalog, CatalogAccess
 from src.jobs.repos import open_repo
-from src.jobs.run import ShardQueue, wait_for_plan
+from src.jobs.shard_queue import ShardQueue, wait_for_plan
 from src.jobs.weights import _grid_name
 from src.jobs.writes import report
 
@@ -170,11 +169,11 @@ def _plan(
     repo's grid and the unit conversion (``value * scale + offset``)."""
     spec, project = task["mean_areal"], task["project"]
     weights = _on_grid(spec["weights"], grid_name, spec["layer"]["ref"])
-    ts = _described(client, project, spec["dataset"])["timeseries"]
+    ts = describe_dataset(client, project, spec["dataset"])["timeseries"]
     given = spec.get("unit") or units
     if not given:
         raise LoadFailed([f"'{spec['variable']}' has no units attribute: give unit"])
-    source, target = _units(client, project, given, ts["unit"])
+    source, target = check_units(client, project, given, ts["unit"])
     weights_snapshot, layer_snapshot = _current(catalog, weights, spec["layer"])
     return {"repo_snapshot": repo_snapshot, "grid_name": grid_name, "weights": weights,
             "weights_snapshot": weights_snapshot, "layer_snapshot": layer_snapshot,

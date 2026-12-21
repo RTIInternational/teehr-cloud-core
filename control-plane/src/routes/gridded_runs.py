@@ -27,7 +27,7 @@ from src.errors import APIError
 from src.kube import Kube
 from src.models import Dataset, Project, Run
 from src.refs import qualify
-from src.routes.datasets import _layer, _weights
+from src.routes.datasets import find_layer, find_weights
 from src.routes.jobs import commit_with_job, start_caller_job
 from src.schemas import DATASET_REF_PATTERN, PROJECT_NAME_PATTERN, StrictInput
 
@@ -189,7 +189,7 @@ def start(
 
 
 def _weights_task(session: Session, project: Project, body: WeightsRunCreate) -> dict:
-    found = _layer(session, project, body.layer)
+    found = find_layer(session, project, body.layer)
     layer = found.dataset
     if "geometry_hash" not in {c["name"] for c in layer.columns or []}:
         raise APIError(
@@ -225,11 +225,11 @@ def _mean_areal_task(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"'{body.dataset}' isn't a timeseries dataset with a location layer",
         )
-    found = _layer(session, project, ref)
+    found = find_layer(session, project, ref)
     owners = [project] if found.project.id == project.id else [project, found.project]
     weights: dict[str, dict] = {}
     for owner in owners:
-        for w in _weights(
+        for w in find_weights(
             session, owner, qualify(found.project, owner, found.dataset.name)
         ):
             props = w.properties or {}

@@ -52,8 +52,8 @@ from src.routes.projects import (
     ProjectName,
     SessionDep,
     SettingsDep,
-    _authorize,
-    _errors,
+    authorize,
+    error_responses,
 )
 from src.routes.runs import PlanOut, RunOut, run_out
 from src.schemas import SpecJson
@@ -175,14 +175,14 @@ def _out(
     "",
     operation_id="list_evaluations",
     response_model=list[EvaluationSummaryOut],
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def list_evaluations(
     name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ):
     """The project's saved evaluations, with their latest versions. Needs the read
     role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     latest = (
         select(
             EvaluationVersion.evaluation_id,
@@ -252,7 +252,7 @@ def _last_runs(session: Session, project: Project) -> dict[Any, LastRunOut]:
     response_model=SavedOut,
     responses={
         201: {"model": SavedOut, "description": "Saved as a new evaluation"},
-        **_errors(401, 403, 404),
+        **error_responses(401, 403, 404),
     },  # fmt: skip
 )
 def save_evaluation(
@@ -273,7 +273,7 @@ def save_evaluation(
     A spec that means the same as the latest version saves nothing (``changed``
     false); a different one saves the next version. Needs the write role.
     """
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     try:
         planned = plan(session, project, spec)
     except SpecProblems as exc:
@@ -314,7 +314,7 @@ def save_evaluation(
     "/{slug}",
     operation_id="get_evaluation",
     response_model=EvaluationOut,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def get_evaluation(
     name: ProjectName,
@@ -324,7 +324,7 @@ def get_evaluation(
     settings: SettingsDep,
 ):
     """An evaluation: its latest spec and every version. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     evaluation = _evaluation(session, project, slug)
     if evaluation is None:
         raise _not_found()
@@ -335,7 +335,7 @@ def get_evaluation(
     "/{slug}/versions/{version}",
     operation_id="get_evaluation_version",
     response_model=SpecJson,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def get_evaluation_version(
     name: ProjectName,
@@ -346,7 +346,7 @@ def get_evaluation_version(
     settings: SettingsDep,
 ):
     """One version's spec, as saved. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     evaluation = _evaluation(session, project, slug)
     found = None
     if evaluation is not None:
@@ -365,7 +365,7 @@ def get_evaluation_version(
     "/{slug}",
     operation_id="delete_evaluation",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses=_errors(401, 403, 404, 409, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 502, 503),
 )
 def delete_evaluation(
     name: ProjectName,
@@ -389,7 +389,7 @@ def delete_evaluation(
     ``keep_results``. Refused while one of its runs is going, and while dashboards
     read it (409 naming them in ``dashboards``) unless ``force``. Needs the admin
     role."""
-    project, my_role = _authorize(session, name, identity, settings, Role.ADMIN)
+    project, my_role = authorize(session, name, identity, settings, Role.ADMIN)
     evaluation = _evaluation(session, project, slug)
     if evaluation is None:
         raise _not_found()
@@ -488,7 +488,7 @@ def run_tables(slug: str, version: int) -> list[str]:
     operation_id="start_run",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=RunOut,
-    responses=_errors(401, 403, 404, 409, 429, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 429, 502, 503),
 )
 def start_run(
     name: ProjectName,
@@ -514,7 +514,7 @@ def start_run(
     the run's ``result.mode`` says which it did, and why when full. A version runs
     one at a time (409 while it has a run queued or running: its runs write the
     same tables). Needs the write role."""
-    project, my_role = _authorize(session, name, identity, settings, Role.WRITE)
+    project, my_role = authorize(session, name, identity, settings, Role.WRITE)
     require_token_role(project, my_role, identity, settings, "run")
     if kube is None or delegation is None or sealer is None:
         raise HTTPException(
@@ -585,7 +585,7 @@ def start_run(
     "/{slug}/runs",
     operation_id="list_runs",
     response_model=list[RunOut],
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def list_runs(
     name: ProjectName,
@@ -596,7 +596,7 @@ def list_runs(
     kube: Annotated[Kube | None, Depends(get_kube)],
 ):
     """The evaluation's runs, newest first. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     evaluation = _evaluation(session, project, slug)
     if evaluation is None:
         raise _not_found()

@@ -18,8 +18,8 @@ import time
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from src.jobs import run as runs
-from src.jobs.grant import GrantClient, LoadFailed, _problem
+from src.jobs import reads
+from src.jobs.grant import GrantClient, LoadFailed, response_problem
 from src.jobs.reads import Read
 from src.jobs.repos import open_repo
 from src.jobs.writes import report
@@ -51,7 +51,7 @@ def build_weights(client: GrantClient, task: dict) -> dict:
     # Before the coverage is computed, so a dataset it can't use fails the run early.
     name = _dataset(client, project, layer["ref"], grid_name, spec)
 
-    wh = runs.open_warehouse(client, task)
+    wh = reads.open_warehouse(client, task)
     try:
         rows = wh.read(Read(layer["project"], layer["name"], layer["columns"]))
         layer_snapshot = wh.snapshots.get(f"{layer['project']}.{layer['name']}")
@@ -130,7 +130,7 @@ def _dataset(
     )
     if found.is_error:
         raise LoadFailed(
-            [f"finding {layer}'s weights on {grid_name}: {_problem(found)}"]
+            [f"finding {layer}'s weights on {grid_name}: {response_problem(found)}"]
         )
     if found.json():
         held = found.json()[0]
@@ -149,6 +149,6 @@ def _dataset(
         "description": f"Coverage of {layer}'s polygons on {grid_name}",
     })  # fmt: skip
     if created.is_error:
-        raise LoadFailed([f"registering {name}: {_problem(created)}"])
+        raise LoadFailed([f"registering {name}: {response_problem(created)}"])
     log.info("registered %s.%s", project, name)
     return name

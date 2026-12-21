@@ -16,7 +16,6 @@
 import logging
 import tempfile
 import time
-from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -29,7 +28,13 @@ from src.dataset_types import crosswalk_columns, layer_columns, timeseries_colum
 from src.domains import convert
 from src.geofiles import GEO_FORMATS, SUFFIX, WGS84, points, read_geo, to_wgs84
 from src.geometry import prepare_layer
-from src.jobs.grant import GrantClient, LoadFailed, _problem
+from src.jobs.grant import (
+    GrantClient,
+    LoadFailed,
+    check_units,
+    describe_dataset,
+    response_problem,
+)
 from src.jobs.writes import as_caller, open_tables, report
 from src.notes import missing_note
 from src.refs import split
@@ -153,8 +158,8 @@ def set_locations(
     """Write each series' location key to the dataset's series table, as the
     caller (other series attributes are kept); returns notes on location keys that
     aren't in the series' layer."""
-    ts = _described(client, project, dataset["name"])["timeseries"]
-    series = _described(client, project, ts["series_table"])
+    ts = describe_dataset(client, project, dataset["name"])["timeseries"]
+    series = describe_dataset(client, project, ts["series_table"])
     name = series["name"]
     provided = list(pairs.column_names)
     try:
@@ -180,7 +185,7 @@ def _location_notes(
     (when they share one), as writes to it report them."""
     resp = client.api("GET", f"/projects/{project}/datasets")
     if resp.status_code != 200:
-        raise LoadFailed([f"datasets: {_problem(resp)}"])
+        raise LoadFailed([f"datasets: {response_problem(resp)}"])
     layers = {
         d["timeseries"].get("location_layer")
         for d in resp.json()
@@ -204,7 +209,7 @@ def _table_of(client: GrantClient, project: str, ref: str) -> dict | None:
     if resp.status_code == 404:
         return None
     if resp.status_code != 200:
-        raise LoadFailed([f"dataset '{ref}': {_problem(resp)}"])
+        raise LoadFailed([f"dataset '{ref}': {response_problem(resp)}"])
     return resp.json()
 
 
@@ -227,7 +232,7 @@ def target_columns(client: GrantClient, project: str, dataset: dict) -> list[dic
     if dataset.get("existing"):
         resp = client.api("GET", f"/projects/{project}/datasets/{dataset['name']}")
         if resp.status_code != 200:
-            raise LoadFailed([f"dataset '{dataset['name']}': {_problem(resp)}"])
+            raise LoadFailed([f"dataset '{dataset['name']}': {response_problem(resp)}"])
         return resp.json()["columns"]
     period = dataset.get("period") or (
         "instant" if dataset.get("statistic") == "inst" else None
@@ -272,35 +277,7 @@ def register(client: GrantClient, project: str, dataset: dict) -> None:
     body = {"type": "timeseries", **{k: dataset[k] for k in fields if dataset.get(k)}}
     resp = client.api("POST", f"/projects/{project}/datasets", json=body)
     if resp.status_code != 201:
-        raise LoadFailed([f"registering '{dataset['name']}': {_problem(resp)}"])
-
-
-def _described(client: GrantClient, project: str, name: str) -> dict:
-    resp = client.api("GET", f"/projects/{project}/datasets/{name}")
-    if resp.status_code != 200:
-        raise LoadFailed([f"dataset '{name}': {_problem(resp)}"])
-    return resp.json()
-
-
-def _units(client: GrantClient, project: str, given: str, canonical: str):
-    """(the unit values arrive in, the dataset's unit), checked as writes check
-    them, by symbol or alias; a project's unit wins over a public one of the same
-    name."""
-    resp = client.api("GET", "/domains/units", params={"project": project})
-    if resp.status_code != 200:
-        raise LoadFailed([f"units: {_problem(resp)}"])
-    found: dict[str, SimpleNamespace] = {}
-    for u in sorted(resp.json(), key=lambda u: u.get("project") is not None):
-        unit = SimpleNamespace(**u)
-        for name in (u["symbol"], *(u.get("aliases") or ())):
-            found[name] = unit
-    source, target = found.get(given), found.get(canonical)
-    if source is None or target is None:
-        raise LoadFailed([f"unknown unit '{given if source is None else canonical}'"])
-    if source.dimension != target.dimension:
-        raise LoadFailed([f"{source.symbol} ({source.dimension}) doesn't convert to "
-                          f"{target.symbol} ({target.dimension})"])  # fmt: skip
-    return source, target
+        raise LoadFailed([f"registering '{dataset['name']}': {response_problem(resp)}"])
 
 
 def write_timeseries(
@@ -313,15 +290,15 @@ def write_timeseries(
 ) -> dict:
     """The rows, in the dataset's unit, upserted in one commit after their new
     series are added to the series table; then reported."""
-    ts = _described(client, project, name)["timeseries"]
-    source, target = _units(client, project, unit or ts["unit"], ts["unit"])
+    ts = describe_dataset(client, project, name)["timeseries"]
+    source, target = check_units(client, project, unit or ts["unit"], ts["unit"])
     data = typed
     if source.symbol != target.symbol:
         i = data.schema.get_field_index("value")
         data = data.set_column(
             i, data.schema.field(i), convert(data["value"], source, target)
         )
-    series = _described(client, project, ts["series_table"])
+    series = describe_dataset(client, project, ts["series_table"])
     keys = pc.unique(data["series_key"])
     rows: dict[str, Any] = {"series_key": keys}
     if ts.get("location_layer"):
@@ -373,7 +350,7 @@ def write_crosswalk(
     """The pairs, upserted in one commit; notes on keys not (yet) in their side's
     series table (reported, not refused: timeseries and their crosswalk can be
     loaded in either order)."""
-    crosswalk = _described(client, project, name)["crosswalk"]
+    crosswalk = describe_dataset(client, project, name)["crosswalk"]
     notes = []
     for side in ("left", "right"):
         ref = crosswalk[f"{side}_series_table"]
@@ -463,7 +440,7 @@ def _declared(mapping: dict) -> list[dict]:
 def existing_columns(client: GrantClient, project: str, dataset: dict) -> list[dict]:
     resp = client.api("GET", f"/projects/{project}/datasets/{dataset['name']}")
     if resp.status_code != 200:
-        raise LoadFailed([f"dataset '{dataset['name']}': {_problem(resp)}"])
+        raise LoadFailed([f"dataset '{dataset['name']}': {response_problem(resp)}"])
     return resp.json()["columns"]
 
 
@@ -477,7 +454,7 @@ def register_other(client: GrantClient, project: str, dataset: dict, mapping: di
     body["attributes" if dataset["kind"] == "layer" else "extra_columns"] = extras
     resp = client.api("POST", f"/projects/{project}/datasets", json=body)
     if resp.status_code != 201:
-        raise LoadFailed([f"registering '{dataset['name']}': {_problem(resp)}"])
+        raise LoadFailed([f"registering '{dataset['name']}': {response_problem(resp)}"])
 
 
 def load_other(

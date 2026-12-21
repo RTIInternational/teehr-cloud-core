@@ -37,10 +37,10 @@ from src.places import placer
 from src.routes import gridded_runs
 from src.routes.datasets import (
     TablesDep,
-    _authorize_dataset_op,
-    _distinct,
-    _read_dataset,
-    _require_tables,
+    authorize_dataset_op,
+    distinct_rows,
+    read_dataset_rows,
+    require_tables,
 )
 from src.routes.jobs import (
     find_run,
@@ -54,8 +54,8 @@ from src.routes.projects import (
     ProjectName,
     SessionDep,
     SettingsDep,
-    _authorize,
-    _errors,
+    authorize,
+    error_responses,
 )
 from src.schemas import DataPageOut, DistinctOut, LogsOut, SpecJson
 
@@ -117,7 +117,7 @@ class PlanOut(BaseModel):
     "/plan",
     operation_id="plan_run",
     response_model=PlanOut,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def plan_run(
     name: ProjectName,
@@ -136,7 +136,7 @@ def plan_run(
     without the data: roles, units and conversions, periods, the crosswalk linking
     the inputs, fields and metric options. Needs the read role.
     """
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     try:
         summary = plan(session, project, spec)
     except SpecProblems as exc:
@@ -204,7 +204,7 @@ def run_out(run: Run) -> RunOut:
     operation_id="start_project_run",
     response_model=RunOut,
     status_code=status.HTTP_202_ACCEPTED,
-    responses=_errors(401, 403, 404, 429, 502, 503),
+    responses=error_responses(401, 403, 404, 429, 502, 503),
 )
 def start_project_run(
     name: ProjectName,
@@ -219,7 +219,7 @@ def start_project_run(
     """Start a weights or mean areal run (write role): 202 with the run, followed with
     `GET …/runs/{id}`. The repo is read with your Icechunk access, so a repo you may
     not read fails the run. Evaluation runs start at `POST …/evaluations/{slug}/runs`."""
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
     require_token_role(project, my_role, identity, settings, "run")
@@ -233,7 +233,7 @@ def start_project_run(
     "",
     operation_id="list_project_runs",
     response_model=list[RunOut],
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def list_project_runs(
     name: ProjectName,
@@ -263,7 +263,7 @@ def list_project_runs(
 ):
     """The project's runs, newest first: its evaluation runs, unless ``kind`` asks
     for other kinds. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     kinds = set(kind or [EVALUATION])
     if unknown := kinds - RUN_KINDS:
         raise APIError(
@@ -280,7 +280,7 @@ def list_project_runs(
     "/{run_id}",
     operation_id="get_run",
     response_model=RunOut,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def get_run(
     name: ProjectName,
@@ -292,7 +292,7 @@ def get_run(
 ):
     """A run's status and, once it has succeeded, what it wrote. Needs the read
     role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     return run_out(find_run(session, kube, project, run_id, RUN_KINDS))
 
 
@@ -301,7 +301,7 @@ def get_run(
     operation_id="read_run_results",
     response_model=DataPageOut,
     responses={
-        **_errors(400, 401, 403, 404, 409, 410, 502, 503),
+        **error_responses(400, 401, 403, 404, 409, 410, 502, 503),
         200: {
             "description": (
                 "A page of the run's results: JSON by default, or Arrow / Parquet / "
@@ -369,10 +369,10 @@ def read_run_results(
     version = session.get(EvaluationVersion, run.evaluation_version_id)
     if geometry and version is not None:
         place = placer(
-            session, project, identity, _require_tables(tables), load_spec(version.spec)
+            session, project, identity, require_tables(tables), load_spec(version.spec)
         )
     units = _result_units(session, project, version) if version is not None else None
-    return _read_dataset(
+    return read_dataset_rows(
         request, name, dataset, session, identity, settings, tables,
         columns=columns, filter=f"({filter}) AND {mine}" if filter else mine,
         limit=limit, cursor=cursor, count=count, bbox=None, place=place,
@@ -389,7 +389,7 @@ def _succeeded(
     run_id: uuid.UUID,
 ) -> tuple[Project, Run, str]:
     """A succeeded run the caller may read, and its results dataset (409 before)."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     run = find_run(session, kube, project, run_id, (EVALUATION,))
     dataset = (run.task or {}).get("results_dataset")
     if run.status != "succeeded" or not dataset:
@@ -404,7 +404,7 @@ def _succeeded(
     "/{run_id}/results/distinct",
     operation_id="read_run_results_distinct",
     response_model=DistinctOut,
-    responses=_errors(400, 401, 403, 404, 409, 502, 503),
+    responses=error_responses(400, 401, 403, 404, 409, 502, 503),
 )
 def read_run_results_distinct(
     name: ProjectName,
@@ -427,7 +427,7 @@ def read_run_results_distinct(
     options. Needs the read role."""
     project, run, dataset = _succeeded(session, identity, settings, kube, name, run_id)
     mine = f"run_id = '{run.id}'"
-    return _distinct(
+    return distinct_rows(
         name, dataset, session, identity, settings, tables, columns=columns,
         filter=f"({filter}) AND {mine}" if filter else mine, pin=f"run:{run.id}",
     )  # fmt: skip
@@ -454,7 +454,7 @@ def _result_units(session: Session, project, version: EvaluationVersion):
     "/{run_id}/logs",
     operation_id="read_run_logs",
     response_model=LogsOut,
-    responses=_errors(401, 404),
+    responses=error_responses(401, 404),
 )
 def read_run_logs(
     name: ProjectName,
@@ -471,7 +471,7 @@ def read_run_logs(
     """A run's log: its plan, each shard or segment (from every pod), its writes and
     outcome, oldest first. Poll with ``after`` (the last line's ``id``) to follow it
     until ``ended``. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     return run_logs(
         session, find_run(session, kube, project, run_id, RUN_KINDS), after, limit
     )
@@ -481,7 +481,7 @@ def read_run_logs(
     "/{run_id}/cancel",
     operation_id="cancel_run",
     response_model=RunOut,
-    responses=_errors(401, 403, 404, 409, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 502, 503),
 )
 def cancel_run(
     name: ProjectName,
@@ -493,7 +493,7 @@ def cancel_run(
 ):
     """Stop a run that's queued or running. Its tables keep what an earlier run
     wrote (a run writes only as it finishes). Needs the write role."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
+    project, _ = authorize(session, name, identity, settings, Role.WRITE)
     run = find_run(session, kube, project, run_id, RUN_KINDS)
     stop_run(session, kube, run)
     return run_out(run)

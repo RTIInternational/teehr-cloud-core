@@ -59,7 +59,7 @@ from src.models import (
     Upload,
     UploadStatus,
 )
-from src.routes.datasets import _weights
+from src.routes.datasets import find_weights
 from src.routes.projects import SessionDep, SettingsDep
 from src.schemas import DatasetColumn
 from src.staging import Staging, get_staging, get_tiles
@@ -397,7 +397,7 @@ def _job_datasets(session: Session, job: Job) -> set[str]:
         if run is not None:
             project = session.get(Project, job.project_id)
             layer = run.task["layer"]["ref"]
-            return {d.name for d in _weights(session, project, layer)}
+            return {d.name for d in find_weights(session, project, layer)}
     if job.kind == "mean_areal":
         run = _run(session, job)
         if run is not None:

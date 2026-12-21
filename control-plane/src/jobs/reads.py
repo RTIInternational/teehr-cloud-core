@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import os
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -40,7 +41,7 @@ from teehr_core.warehouse import Changes, TableState, changes, table_state
 
 from src.duck import s3_secret
 from src.expressions import compile_filter
-from src.jobs.grant import GrantClient
+from src.jobs.grant import GrantClient, LoadFailed
 from src.tables import DataMismatch
 
 __all__ = ["COUNTERS", "CatalogAccess", "Read", "Warehouse", "count_delta"]
@@ -456,3 +457,13 @@ class Warehouse:
 
     def close(self) -> None:
         self._con.close()
+
+
+def open_warehouse(client: GrantClient, task: dict) -> Warehouse:
+    """The warehouse, read as the job's caller (tests replace this)."""
+    if not task.get("catalog"):
+        raise LoadFailed(["the control plane didn't say where the warehouse is"])
+    threads = int(os.environ.get("JOB_THREADS") or 0) or None
+    return Warehouse(
+        CatalogAccess.from_task(task["catalog"]), client.token, threads=threads
+    )

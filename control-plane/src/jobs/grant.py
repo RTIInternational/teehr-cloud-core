@@ -3,6 +3,7 @@ its task, the caller's tokens, progress, outcome -- and the API as the caller.""
 
 import time
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import httpx
 
@@ -175,7 +176,7 @@ class GrantClient:
         return resp
 
 
-def _problem(resp: httpx.Response) -> str:
+def response_problem(resp: httpx.Response) -> str:
     try:
         body = resp.json()
     except ValueError:
@@ -184,3 +185,32 @@ def _problem(resp: httpx.Response) -> str:
     if errors:
         return "; ".join(f"{'.'.join(e['loc'][1:])}: {e['msg']}" for e in errors)
     return body.get("detail") or f"HTTP {resp.status_code}"
+
+
+def describe_dataset(client: GrantClient, project: str, name: str) -> dict:
+    """A dataset of the project, as the API describes it."""
+    resp = client.api("GET", f"/projects/{project}/datasets/{name}")
+    if resp.status_code != 200:
+        raise LoadFailed([f"dataset '{name}': {response_problem(resp)}"])
+    return resp.json()
+
+
+def check_units(client: GrantClient, project: str, given: str, canonical: str):
+    """(the unit values arrive in, the dataset's unit), checked as writes check
+    them, by symbol or alias; a project's unit wins over a public one of the same
+    name."""
+    resp = client.api("GET", "/domains/units", params={"project": project})
+    if resp.status_code != 200:
+        raise LoadFailed([f"units: {response_problem(resp)}"])
+    found: dict[str, SimpleNamespace] = {}
+    for u in sorted(resp.json(), key=lambda u: u.get("project") is not None):
+        unit = SimpleNamespace(**u)
+        for name in (u["symbol"], *(u.get("aliases") or ())):
+            found[name] = unit
+    source, target = found.get(given), found.get(canonical)
+    if source is None or target is None:
+        raise LoadFailed([f"unknown unit '{given if source is None else canonical}'"])
+    if source.dimension != target.dimension:
+        raise LoadFailed([f"{source.symbol} ({source.dimension}) doesn't convert to "
+                          f"{target.symbol} ({target.dimension})"])  # fmt: skip
+    return source, target
