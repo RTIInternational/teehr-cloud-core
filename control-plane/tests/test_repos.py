@@ -79,6 +79,8 @@ def test_a_reported_write_keeps_the_entry_current(client, tables):  # noqa: F811
     assert again.status_code == 200 and again.json()["id"] == write["id"]
     assert client.get(f"{REPOS}/{NAME}", headers=ALICE).json() == repo
 
+    backwards = report(client, snapshot_id="3BACK", last_step="2026-12-31T00:00:00")
+    assert backwards.status_code == 422 and "before first_step" in backwards.text
     assert report(client, snapshot_id="2NEXT").status_code == 201
     writes = client.get(f"{REPOS}/{NAME}/writes", headers=ALICE).json()
     assert [w["snapshot_id"] for w in writes] == ["2NEXT", "1CECHNK"]

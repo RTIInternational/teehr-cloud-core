@@ -13,7 +13,7 @@ module checks what they're asked and starts their jobs, which run from the gridd
 image (:data:`MODULE`, ADR-0028).
 """
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import HTTPException, status
@@ -32,7 +32,7 @@ from src.refs import qualify
 from src.registry import JobKind, Module, RunKind
 from src.routes.datasets import find_layer, find_weights
 from src.routes.jobs import RunRecord, commit_with_job, start_caller_job
-from src.routes.repos import find_repo
+from src.routes.repos import find_repo, utc
 from src.routes.repos import router as repos_router
 from src.schemas import DATASET_REF_PATTERN, PROJECT_NAME_PATTERN, StrictInput
 
@@ -126,19 +126,14 @@ class MeanArealRunCreate(StrictInput):
 
     @field_validator("start", "end")
     @classmethod
-    def _utc(cls, value: datetime) -> datetime:
-        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    def _in_utc(cls, value: datetime) -> datetime:
+        return utc(value)
 
     @model_validator(mode="after")
     def _window(self) -> "MeanArealRunCreate":
         if self.end < self.start:
             raise ValueError("end is before start")
         return self
-
-
-def _aware(value: datetime) -> datetime:
-    """A stored time with its zone (SQLite drops it)."""
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def shown_task(task: dict) -> dict:
@@ -249,7 +244,7 @@ def _mean_areal_task(
     repo's grid the run may use (this project's, then the layer's own project's)."""
     repo_ref, repo, grid_name = _repo(session, project, body)
     if repo.first_step is None or not (
-        body.start <= _aware(repo.last_step) and body.end >= _aware(repo.first_step)
+        body.start <= utc(repo.last_step) and body.end >= utc(repo.first_step)
     ):
         span = (
             f"{repo.first_step:%Y-%m-%dT%H:%MZ} to {repo.last_step:%Y-%m-%dT%H:%MZ}"
@@ -265,7 +260,7 @@ def _mean_areal_task(
         )
     )
     if target is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No dataset '{body.dataset}'")
+        raise _unprocessable(f"'{body.dataset}' is not a dataset in '{project.name}'")
     ref = (target.properties or {}).get("location_layer")
     if target.kind != TIMESERIES or not ref:
         raise APIError(

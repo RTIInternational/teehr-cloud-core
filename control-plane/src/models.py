@@ -583,7 +583,7 @@ class Repo(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     project_id: Mapped[uuid.UUID] = mapped_column(_fk("projects"))
-    name: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(60))
     location: Mapped[str] = mapped_column(String(1024))
     description: Mapped[str | None] = mapped_column(Text)
     grid_name: Mapped[str | None] = mapped_column(String(60))

@@ -26,7 +26,7 @@ def upgrade() -> None:
         "repos",
         sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column("project_id", sa.Uuid(), nullable=False),
-        sa.Column("name", sa.String(200), nullable=False),
+        sa.Column("name", sa.String(60), nullable=False),
         sa.Column("location", sa.String(1024), nullable=False),
         sa.Column("description", sa.Text(), nullable=True),
         sa.Column("grid_name", sa.String(60), nullable=True),

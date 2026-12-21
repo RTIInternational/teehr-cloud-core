@@ -43,10 +43,18 @@ router = APIRouter(prefix="/v1/projects/{name}/repos", tags=["repos"])
 RepoName = Annotated[str, Path(pattern=PROJECT_NAME_PATTERN, description="Repo name")]
 
 
-def _utc(value: datetime | None) -> datetime | None:
+def utc(value: datetime | None) -> datetime | None:
+    """The time in UTC; without a zone, read as UTC (SQLite drops zones)."""
     if value is None:
         return None
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _check_span(first: datetime | None, last: datetime | None) -> None:
+    if (first is None) != (last is None):
+        raise ValueError("give both first_step and last_step, or neither")
+    if first and last < first:
+        raise ValueError("last_step is before first_step")
 
 
 class RepoVariable(StrictInput):
@@ -79,14 +87,11 @@ class RepoState(StrictInput):
     @field_validator("first_step", "last_step")
     @classmethod
     def _in_utc(cls, value: datetime | None) -> datetime | None:
-        return _utc(value)
+        return utc(value)
 
     @model_validator(mode="after")
     def _span(self):
-        if (self.first_step is None) != (self.last_step is None):
-            raise ValueError("give both first_step and last_step, or neither")
-        if self.first_step and self.last_step < self.first_step:
-            raise ValueError("last_step is before first_step")
+        _check_span(self.first_step, self.last_step)
         return self
 
 
@@ -134,7 +139,12 @@ class RepoWriteIn(StrictInput):
     @field_validator("first_step", "last_step")
     @classmethod
     def _in_utc(cls, value: datetime | None) -> datetime | None:
-        return _utc(value)
+        return utc(value)
+
+    @model_validator(mode="after")
+    def _span(self):
+        _check_span(self.first_step, self.last_step)
+        return self
 
 
 class RepoWriteOut(BaseModel):

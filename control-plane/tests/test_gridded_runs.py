@@ -171,6 +171,8 @@ def test_a_window_without_a_zone_is_utc():
     run = MeanArealRunCreate(**body | {"start": "2026-12-01T00:00:00Z",
                                        "end": "2026-12-02T00:00:00"})  # fmt: skip
     assert run.end.tzinfo is not None and run.end > run.start
+    offset = MeanArealRunCreate(**body | {"start": "2026-12-01T05:00:00+05:00"})
+    assert offset.start == run.start and offset.start.utcoffset().total_seconds() == 0
     with pytest.raises(ValidationError, match="end is before start"):
         MeanArealRunCreate(**body | {"start": "2026-12-02T00:00:00",
                                      "end": "2026-12-01T00:00:00Z"})  # fmt: skip
@@ -222,7 +224,7 @@ def test_mean_areal_run_uses_its_layers_weights(client, tables, gridded):  # noq
 def test_mean_areal_needs_a_timeseries_on_a_layer(client, tables, gridded):  # noqa: F811
     layer(client, name="basins")
     weights_dataset(client)
-    assert start(client, **MEAN_AREAL).status_code == 404
+    assert start(client, **MEAN_AREAL).status_code == 422
     timeseries(client, "basin_rain")
     assert start(client, **MEAN_AREAL).status_code == 422
     assert start(client, **{**MEAN_AREAL, "dataset": "basins"}).status_code == 422
