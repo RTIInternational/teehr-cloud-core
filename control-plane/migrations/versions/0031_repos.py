@@ -64,6 +64,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(["repo_id"], [f"{repos}.id"], ondelete="CASCADE"),
+        sa.UniqueConstraint("repo_id", "snapshot_id"),
         schema=schema,
     )
     op.create_index(

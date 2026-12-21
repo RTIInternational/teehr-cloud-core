@@ -209,7 +209,7 @@ def _repo(session: Session, project: Project, body) -> tuple[dict, Repo, str]:
         raise _unprocessable(
             f"grid_name '{body.grid_name}' differs from '{body.repo}''s '{grid_name}'"
         )
-    ref = {"project": owner.name, "name": repo.name,
+    ref = {"project": owner.name, "name": repo.name, "location": repo.location,
            "ref": qualify(owner, project, repo.name)}  # fmt: skip
     return ref, repo, grid_name
 

@@ -114,9 +114,10 @@ def _prepare(client: GrantClient, task: dict, plan: dict | None = None) -> Prepa
 
     spec, project = task["mean_areal"], task["project"]
     layer, variable = spec["layer"], spec["variable"]
-    repo = open_repo(client, task, spec["repo"]["name"])
+    repo = open_repo(client, task, spec["repo"])
     session = (repo.readonly_session(snapshot_id=plan["repo_snapshot"]) if plan
                else repo.readonly_session(branch="main"))  # fmt: skip
+    time_step = read.repo_info(session.store).time_step
     grid_spec = read.read_grid_spec(session.store)
     grid = read.open_data(session.store, decode_coords="all", chunks=None)
     if variable not in grid.data_vars:
@@ -140,6 +141,8 @@ def _prepare(client: GrantClient, task: dict, plan: dict | None = None) -> Prepa
         catalog, project, spec["dataset"],
         run_id=task["job"].replace("-", ""), producer=f"job:{task['job']}",
         keys=[str(k) for k in staged.location_keys],
+        # Steps this far apart are consecutive: the rows between are the run's to replace.
+        step=pd.Timedelta(time_step).to_pytimedelta() if time_step else None,
         properties={
             "teehr.repo": spec["repo"]["ref"],
             "teehr.repo-snapshot": plan["repo_snapshot"],

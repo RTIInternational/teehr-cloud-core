@@ -605,7 +605,10 @@ class RepoWrite(Base):
     """One commit an ingest made to a repo, as it reported it."""
 
     __tablename__ = "repo_writes"
-    __table_args__ = (Index("ix_repo_writes_repo_written_at", "repo_id", "written_at"),)
+    __table_args__ = (
+        Index("ix_repo_writes_repo_written_at", "repo_id", "written_at"),
+        UniqueConstraint("repo_id", "snapshot_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     repo_id: Mapped[uuid.UUID] = mapped_column(_fk("repos"))

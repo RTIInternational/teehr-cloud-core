@@ -38,7 +38,7 @@ def build_weights(client: GrantClient, task: dict) -> dict:
     started = time.perf_counter()
     spec, project = task["weights"], task["project"]
     layer = spec["layer"]
-    repo = open_repo(client, task, spec["repo"]["name"])
+    repo = open_repo(client, task, spec["repo"])
     session = repo.readonly_session(branch="main")
     store = session.store
     grid_name = _grid_name(read.read_grid_spec(store).grid_name, spec.get("grid_name"))

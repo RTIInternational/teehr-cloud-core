@@ -320,7 +320,9 @@ def report_repo_write(
 ) -> RepoWriteOut:
     """Report a commit an ingest made to the repo, with what the repo holds after it,
     which the entry takes. Reporting the same snapshot again returns the recorded
-    write (200) and changes nothing.
+    write (200) and changes nothing. A report whose last step is before the entry's (a
+    retry landing after a later commit's report) is recorded but leaves the entry, unless
+    the commit overwrote the repo.
 
     For producers (service accounts, ADR-0020) and platform admins.
     """
@@ -334,12 +336,7 @@ def report_repo_write(
             "Only service accounts and platform admins report repo writes",
         )
     record = _repo(session, project, repo)
-    done = session.scalar(
-        select(RepoWrite).where(
-            RepoWrite.repo_id == record.id, RepoWrite.snapshot_id == body.snapshot_id
-        )
-    )
-    if done is not None:
+    if (done := _reported(session, record, body.snapshot_id)) is not None:
         response.status_code = status.HTTP_200_OK
         return RepoWriteOut.model_validate(done)
     write = RepoWrite(
@@ -347,9 +344,30 @@ def report_repo_write(
         written_by=identity.subject,
         **body.model_dump(exclude={"state"}),
     )
-    _set_state(record, body.state)
-    record.updated_at = datetime.now(UTC)
+    if body.mode == "overwrite" or not _behind(body.state, record):
+        _set_state(record, body.state)
+        record.updated_at = datetime.now(UTC)
     session.add(write)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:  # the same snapshot, reported at once by another call
+        session.rollback()
+        response.status_code = status.HTTP_200_OK
+        return RepoWriteOut.model_validate(_reported(session, record, body.snapshot_id))
     session.refresh(write)
     return RepoWriteOut.model_validate(write)
+
+
+def _reported(session: Session, repo: Repo, snapshot_id: str) -> RepoWrite | None:
+    return session.scalar(
+        select(RepoWrite).where(
+            RepoWrite.repo_id == repo.id, RepoWrite.snapshot_id == snapshot_id
+        )
+    )
+
+
+def _behind(state: RepoState, repo: Repo) -> bool:
+    """Whether the reported state ends before the entry's: an earlier commit's report."""
+    return bool(
+        state.last_step and repo.last_step and state.last_step < utc(repo.last_step)
+    )

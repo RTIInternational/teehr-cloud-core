@@ -86,6 +86,23 @@ def test_a_reported_write_keeps_the_entry_current(client, tables):  # noqa: F811
     assert [w["snapshot_id"] for w in writes] == ["2NEXT", "1CECHNK"]
 
 
+def test_an_earlier_commits_report_leaves_the_entry(client, tables):  # noqa: F811
+    register_repo(client)
+    add_member(client, "ingest-sa", "write")
+    assert report(client, snapshot_id="2LATER").status_code == 201  # to 2027-01-01T05
+    late = {**STATE, "last_step": "2027-01-01T02:00:00"}
+    assert report(client, snapshot_id="1RETRY", state=late).status_code == 201
+    repo = client.get(f"{REPOS}/{NAME}", headers=ALICE).json()
+    assert repo["last_step"].startswith("2027-01-01T05:00:00")
+    # An overwrite may shrink the repo.
+    assert (
+        report(client, snapshot_id="3OVER", mode="overwrite", state=late).status_code
+        == 201
+    )
+    repo = client.get(f"{REPOS}/{NAME}", headers=ALICE).json()
+    assert repo["last_step"].startswith("2027-01-01T02:00:00")
+
+
 def test_only_producers_and_admins_report(client, tables):  # noqa: F811
     register_repo(client)
     resp = report(client, headers=ALICE)

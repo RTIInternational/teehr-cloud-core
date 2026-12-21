@@ -70,32 +70,37 @@ def _tables(schema):
     return units, periods, variables
 
 
+def _missing(table, column: str, rows: list[tuple]) -> list[tuple]:
+    """The rows whose public name isn't there yet (an admin may have added one)."""
+    names = [row[0] for row in rows]
+    there = set(
+        op.get_bind().scalars(
+            sa.select(table.c[column]).where(
+                table.c[column].in_(names), table.c.project_id.is_(None)
+            )
+        )
+    )
+    return [row for row in rows if row[0] not in there]
+
+
 def upgrade() -> None:
     units, periods, variables = _tables(schema_for(op.get_bind()))
-    op.bulk_insert(
-        units,
-        [
-            dict(zip(("symbol", "dimension", "to_si", "offset", "description",
-                      "aliases", "label"), row, strict=True), id=uuid.uuid4())
-            for row in UNITS
-        ],
-    )  # fmt: skip
-    op.bulk_insert(
-        periods,
-        [
-            dict(zip(("name", "form", "length", "value_time_at", "description"), row,
-                     strict=True), id=uuid.uuid4())
-            for row in PERIODS
-        ],
-    )  # fmt: skip
-    op.bulk_insert(
-        variables,
-        [
-            dict(zip(("name", "canonical_unit", "description"), row, strict=True),
-                 id=uuid.uuid4())
-            for row in VARIABLES
-        ],
-    )  # fmt: skip
+    for table, column, fields, rows in (
+        (units, "symbol",
+         ("symbol", "dimension", "to_si", "offset", "description", "aliases", "label"),
+         UNITS),
+        (periods, "name", ("name", "form", "length", "value_time_at", "description"),
+         PERIODS),
+        (variables, "name", ("name", "canonical_unit", "description"), VARIABLES),
+    ):  # fmt: skip
+        if missing := _missing(table, column, rows):
+            op.bulk_insert(
+                table,
+                [
+                    dict(zip(fields, row, strict=True), id=uuid.uuid4())
+                    for row in missing
+                ],
+            )
 
 
 def downgrade() -> None:

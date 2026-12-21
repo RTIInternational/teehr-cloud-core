@@ -13690,7 +13690,7 @@
         ]
       },
       "post": {
-        "description": "Report a commit an ingest made to the repo, with what the repo holds after it,\nwhich the entry takes. Reporting the same snapshot again returns the recorded\nwrite (200) and changes nothing.\n\nFor producers (service accounts, ADR-0020) and platform admins.",
+        "description": "Report a commit an ingest made to the repo, with what the repo holds after it,\nwhich the entry takes. Reporting the same snapshot again returns the recorded\nwrite (200) and changes nothing. A report whose last step is before the entry's (a\nretry landing after a later commit's report) is recorded but leaves the entry, unless\nthe commit overwrote the repo.\n\nFor producers (service accounts, ADR-0020) and platform admins.",
         "operationId": "report_repo_write",
         "parameters": [
           {

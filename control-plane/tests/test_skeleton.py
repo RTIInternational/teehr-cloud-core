@@ -139,6 +139,34 @@ def test_evaluation_jobs_are_renamed_and_back(tmp_path):
     assert kinds() == ["run", "upload"]
 
 
+def test_gridded_domains_skip_rows_an_admin_added(tmp_path):
+    import uuid
+
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'cp.db'}"
+    cfg = alembic_config(url)
+    command.upgrade(cfg, "0026")
+    engine = make_engine(url)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                'INSERT INTO units (id, symbol, dimension, to_si, "offset", '
+                "description, aliases, label) VALUES (:id, 'mm/s', 'length_rate', "
+                "0.001, 0, 'added by hand', '[]', 'mm/s')"
+            ),
+            {"id": uuid.uuid4().hex},
+        )
+    command.upgrade(cfg, "0027")
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT description FROM units WHERE symbol = 'mm/s'"))
+        assert rows.scalars().all() == ["added by hand"]
+        periods = conn.execute(
+            text("SELECT count(*) FROM periods WHERE name LIKE '%_hours_ending'")
+        )
+        assert periods.scalar() == 2
+
+
 def test_gridded_runs_name_their_repo_as_a_reference_and_back(tmp_path):
     import json
     import uuid

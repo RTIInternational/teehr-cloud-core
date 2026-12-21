@@ -69,9 +69,10 @@ class RepoCredentials:
         )
 
 
-def open_repo(client: GrantClient, task: dict, name: str):
-    """The repo ``name``, read as the job's caller; refused when xpublish-api doesn't
-    list it for them (they may not read it, or there's no such repo)."""
+def open_repo(client: GrantClient, task: dict, entry: dict):
+    """The task's repo (``{project, name, ref, location}``), read as the job's caller;
+    refused when xpublish-api doesn't list it for them (they may not read it, or there's
+    no such repo), or serves it from elsewhere than its registered location."""
     import icechunk as ic
     from teehr_icechunk import read
 
@@ -79,11 +80,16 @@ def open_repo(client: GrantClient, task: dict, name: str):
     if not xpublish_url:
         raise LoadFailed(["gridded jobs aren't configured: no XPUBLISH_INTERNAL_URL"])
     body = _ask(client.base_url, client.grant, xpublish_url)
+    name = entry["name"]
     if name not in body["repos"]:
         raise LoadFailed(
             [f"no Icechunk repo '{name}' that {task['project']}'s caller may read"]
         )
     bucket, prefix = body["bucket"], f"{body['prefix']}/{name}"
+    served, registered = f"s3://{bucket}/{prefix}", entry.get("location")
+    if registered and registered.rstrip("/") != served:
+        raise LoadFailed([f"'{entry['ref']}' is registered at {registered}, but "
+                          f"xpublish-api serves {name} from {served}"])  # fmt: skip
     region = (task.get("catalog") or {}).get("region")
     if body.get("credentials") is not None:
         credentials = RepoCredentials(client.base_url, client.grant, xpublish_url, body)

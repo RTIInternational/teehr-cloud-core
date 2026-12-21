@@ -94,7 +94,8 @@ def test_weights_run_acts_as_its_caller(client, tables, gridded):  # noqa: F811
     task = job.task()
     spec = task["weights"]
     assert task["kind"] == "weights"
-    assert spec["repo"] == {"project": "flood", "name": REPO, "ref": REPO}
+    assert spec["repo"] == {"project": "flood", "name": REPO, "ref": REPO,
+                            "location": f"s3://warehouse/icechunk/{REPO}"}  # fmt: skip
     assert spec["layer"]["ref"] == "basins" and spec["layer"]["project"] == "flood"
     assert client.get(f"{RUNS}/{run['id']}", headers=ALICE).json()["status"] == (
         "running"
@@ -232,6 +233,19 @@ def test_mean_areal_needs_a_timeseries_on_a_layer(client, tables, gridded):  # n
     assert start(client, **backwards).status_code == 422
 
 
+def test_a_job_refuses_a_repo_served_from_elsewhere(monkeypatch):
+    from src.jobs import repos as repos_job
+
+    monkeypatch.setenv("XPUBLISH_INTERNAL_URL", "http://xpublish")
+    served = {"repos": ["nwm31"], "bucket": "warehouse", "prefix": "icechunk"}
+    monkeypatch.setattr(repos_job, "_ask", lambda *args: served)
+    client = types.SimpleNamespace(base_url="http://cp", grant="g")
+    entry = {"project": "flood", "name": "nwm31", "ref": "nwm31",
+             "location": "s3://other/icechunk/nwm31"}  # fmt: skip
+    with pytest.raises(LoadFailed, match="registered at s3://other/icechunk/nwm31"):
+        repos_job.open_repo(client, {"project": "flood"}, entry)
+
+
 def test_mean_areal_helpers():
     weights = [{"grid_name": "hawaii_grid", "ref": "w"}]
     assert mean_areal_job._on_grid(weights, "hawaii_grid", "basins")["ref"] == "w"
@@ -350,5 +364,6 @@ def test_a_public_repo_is_public_name(client, public, gridded):  # noqa: F811
     assert resp.status_code == 202, resp.text
     assert resp.json()["task"]["repo"] == "public.aorc"
     spec = job_of(client, gridded[0]).task()["weights"]
-    assert spec["repo"] == {"project": "public", "name": "aorc", "ref": "public.aorc"}
+    assert spec["repo"] == {"project": "public", "name": "aorc", "ref": "public.aorc",
+                            "location": "s3://warehouse/icechunk/aorc"}  # fmt: skip
     assert start(client, repo="aorc").status_code == 422
