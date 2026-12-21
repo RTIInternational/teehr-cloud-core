@@ -14,7 +14,13 @@ from teehr_core.metrics.catalog import catalog
 
 from src.auth import Identity
 from src.config import Settings
-from src.domains import key_column, lookup, taken, visible
+from src.domains import (
+    key_column,
+    taken,
+    unit_names_taken,
+    unit_symbol,
+    visible,
+)
 from src.models import Period, Project, Role, Unit, Variable
 from src.routes.projects import (
     IdentityDep,
@@ -125,6 +131,23 @@ def add_unit(
     body: UnitCreate, session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ) -> UnitOut:
     scope = _scope(session, body.project, identity, settings, Role.WRITE)
+    if len(set(body.aliases)) != len(body.aliases) or body.symbol in body.aliases:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="a unit's aliases must differ from each other and its symbol",
+        )
+    clash = unit_names_taken(session, body.aliases, scope and scope.id)
+    # Its symbol may not be another unit's alias (a symbol already in use is
+    # refused below, as for any domain row).
+    if not taken(session, Unit, body.symbol, scope and scope.id) and unit_names_taken(
+        session, [body.symbol], scope and scope.id
+    ):
+        clash.append(body.symbol)
+    if clash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"already a unit's symbol or alias: {', '.join(clash)}",
+        )
     row = Unit(
         project_id=scope and scope.id,
         **body.model_dump(exclude={"project"}),
@@ -205,13 +228,14 @@ def add_variable(
     settings: SettingsDep,
 ) -> VariableOut:
     scope = _scope(session, body.project, identity, settings, Role.WRITE)
-    if lookup(session, Unit, body.canonical_unit, scope and scope.id) is None:
+    canonical = unit_symbol(session, body.canonical_unit, scope and scope.id)
+    if canonical is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"unknown unit '{body.canonical_unit}'",
         )
     row = Variable(
         project_id=scope and scope.id,
-        **body.model_dump(exclude={"project"}),
+        **{**body.model_dump(exclude={"project"}), "canonical_unit": canonical},
     )
     return _add(session, row, scope, body.name, VariableOut)

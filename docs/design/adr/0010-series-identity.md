@@ -68,3 +68,18 @@ kind of series."
   dataset-level default layer (VeriRace sets the layer per dataset only; specs that use the
   dataset's layer behave the same on both). The series table's per-series `interval` is replaced by
   ADR-0012's `period` (an optional per-series override) and optional `resolution`.
+- **Amended 2026-12-14 (native location keys, #357; agreed with Matt, 2026-12-11):** a key is the
+  source's own ID, lowercased: `usgs-01646500` (as USGS writes it), `4512772` (an NWM reach),
+  `anaw1` (an NWPS gauge). Source and model version live in the dataset, not in a key prefix, so
+  NWM 3.0 and 3.1 each keep their own series table and crosswalk. A layer's keys are unique within
+  the layer, and `(location_layer, location_key)` identifies a location. Without prefixes, keys from
+  different sources or versions can match by chance: a 3.0 crosswalk on 3.1 data would pair the
+  8,028 reach IDs the two share and give 487 gauges the wrong reach, where prefixed keys gave no
+  pairs. So keys match only within a named context, wherever keys are joined (teehr-core's
+  planner, local or on the platform, and dashboards): a crosswalk must link the primary's series
+  table to each secondary's (a persistence or blend's forecast included), either way round; a
+  derived dataset must be built from the primary's series table; keys pair on `series_key` or
+  `location_key` only within a location layer (or, with none, a series table), with a warning when
+  inputs share none. Where a name is missing, the check refuses rather than skips. Loading a layer
+  refuses repeated keys. teehr-core's `tests/test_key_collisions.py` covers each join. This
+  differs from VeriRace (ADR-0011), and is listed in teehr-shared-eval-spec's known differences.

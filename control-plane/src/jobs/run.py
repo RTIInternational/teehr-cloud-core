@@ -64,6 +64,7 @@ from teehr_core.metrics.state import SKETCH_TYPE
 from teehr_core.spec import EvaluationSpec, GeneratedInput, load_spec
 from teehr_core.spec.models import AttributeField, WithinField
 
+from src import refs
 from src.evaluations import SpecProblems, catalog_from
 from src.expressions import overwrite_expression
 from src.jobs.grant import GrantClient, LoadFailed, _problem
@@ -1047,9 +1048,8 @@ def _layer_key(ref: str | None, owner: str) -> tuple[str, str] | None:
     """A layer reference (``<name>`` in ``owner``'s project, or ``public.<name>``)."""
     if not ref:
         return None
-    if ref.startswith("public."):
-        return "public", ref.removeprefix("public.")
-    return owner, ref
+    project, name = refs.split(ref)
+    return project or owner, name
 
 
 def location_labels(

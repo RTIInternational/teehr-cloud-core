@@ -26,7 +26,7 @@ data:
         "fromDisplayName": "$(env:SMTP_FROM_DISPLAY_NAME)",
         "replyTo": "$(env:SMTP_REPLY_TO)",
         "replyToDisplayName": "$(env:SMTP_REPLY_TO_DISPLAY_NAME)",
-        "auth": "true",
+        "auth": "$(env:SMTP_AUTH)",
         "user": "$(env:SMTP_USERNAME)",
         "password": "$(env:SMTP_PASSWORD)",
         "starttls": "$(env:SMTP_STARTTLS)",
@@ -44,7 +44,8 @@ data:
           { "name": "control-plane-admin", "description": "Edit every project in the control plane. Very few people." },
           { "name": "control-plane-viewer", "description": "See every project and its members in the control plane; change nothing" },
           { "name": "polaris-service-admin", "description": "Polaris service_admin via token (with a named-principal binding). The control plane's service account only." },
-          { "name": "icechunk-read-only" }
+          { "name": "icechunk-read-only" },
+          { "name": "mcp-user", "description": "Use the hosted MCP server (mcp.<host>) from an AI assistant" }
         ]
       },
       "groups": [
@@ -59,6 +60,10 @@ data:
         {
           "name": "jupyter-admin",
           "realmRoles": ["jupyter-user"]
+        },
+        {
+          "name": "mcp-user",
+          "realmRoles": ["mcp-user"]
         },
         {
           "name": "teehr-read-only",
@@ -217,6 +222,42 @@ data:
           "webOrigins": [
             "https://control-plane.${var.hostname}"
           ],
+          "attributes": {
+            "pkce.code.challenge.method": "S256"
+          },
+          "protocolMappers": [
+            {
+              "name": "audience-teehr-control-plane-jobs",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-audience-mapper",
+              "consentRequired": false,
+              "config": {
+                "included.custom.audience": "teehr-control-plane-jobs",
+                "id.token.claim": "false",
+                "access.token.claim": "true"
+              }
+            }
+          ]
+        },
+        {
+          "clientId": "teehr-mcp",
+          "name": "TEEHR Cloud for AI assistants (MCP)",
+          "description": "The hosted MCP server's sign-in (ADR-0024): an assistant acts as you, within your access.",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": true,
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "consentRequired": true,
+          "fullScopeAllowed": true,
+          "redirectUris": [
+            "https://claude.ai/api/mcp/auth_callback",
+            "https://claude.com/api/mcp/auth_callback",
+            "https://vscode.dev/redirect",
+            "http://127.0.0.1/*",
+            "http://localhost/*"
+          ],
+          "webOrigins": [],
           "attributes": {
             "pkce.code.challenge.method": "S256"
           },

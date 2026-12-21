@@ -30,16 +30,22 @@ RETRY_DELAY = 1  # seconds
 def sanitize_string(value: str | None) -> str:
     """
     Sanitize string to prevent SQL injection by allowing only alphanumeric
-    characters, underscores, hyphens, and dots. Raise an error if invalid
-    characters are found.
+    characters, underscores, hyphens, dots, and colons. Raise an error if
+    invalid characters are found.
+
+    Colons allow IDs such as NRCS station triplets (nrcs-09211150:WY:USGS).
+    They are safe only because queries reach Trino as plain text, with no
+    placeholder substitution, and Trino has no `:name` or `::` syntax. If
+    queries ever go through a layer that substitutes `:name` placeholders,
+    block colons in identifiers again.
     """
     if value is None:
         raise ValueError("Value cannot be None")
-    if not re.match(r'^[a-zA-Z0-9_\-\.]+$', value):
+    if not re.match(r'^[a-zA-Z0-9_\-\.:]+$', value):
         raise ValueError(
             f"Invalid characters in value: {value}. "
-            f"Only alphanumeric characters, underscores, hyphens, and "
-            f"dots are allowed."
+            f"Only alphanumeric characters, underscores, hyphens, dots, "
+            f"and colons are allowed."
         )
     return value
 

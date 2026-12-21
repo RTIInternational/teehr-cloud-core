@@ -72,6 +72,9 @@ class User(Base):
     subject: Mapped[str] = mapped_column(String(255), primary_key=True)
     username: Mapped[str | None] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(255))
+    # What they've chosen in the web app's settings (src/routes/me.py Preferences);
+    # null until they save any.
+    preferences: Mapped[dict | None] = mapped_column(JSON)
     seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -375,7 +378,7 @@ def _public_unique(table: str, column: str) -> Index:
 
 class Unit(Base):
     """A UCUM unit and its affine conversion to SI: ``si = value * to_si + offset``
-    (ADR-0005)."""
+    (ADR-0005), with the other spellings it's known by."""
 
     __tablename__ = "units"
     __table_args__ = (
@@ -390,6 +393,11 @@ class Unit(Base):
     to_si: Mapped[float] = mapped_column(Double)
     offset: Mapped[float] = mapped_column(Double, default=0.0)
     description: Mapped[str | None] = mapped_column(Text)
+    # Other spellings accepted wherever a unit is given (CF/UDUNITS, e.g. "ft3 s-1",
+    # and common ones, "cfs"); stored and returned as the symbol.
+    aliases: Mapped[list[str] | None] = mapped_column(JSON)
+    # How to show it to people (ft³/s, °C); null: the symbol.
+    label: Mapped[str | None] = mapped_column(String(32))
 
 
 class Period(Base):

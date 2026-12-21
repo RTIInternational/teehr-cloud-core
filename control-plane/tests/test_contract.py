@@ -25,6 +25,8 @@ OPERATION_IDS = {
     "finish_token_sign_in",
     "list_tokens",
     "get_me",
+    "get_my_preferences",
+    "set_my_preferences",
     "revoke_token",
     "read_run_results",
     "read_run_results_distinct",

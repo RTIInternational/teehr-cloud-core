@@ -688,6 +688,9 @@ class DataPageOut(BaseModel):
 
 # UCUM symbols: printable ASCII, no spaces (e.g. m3/s, [cft_i]/s, Cel).
 UNIT_SYMBOL_PATTERN = r"^[!-~]{1,64}$"
+# A unit's other spellings: any printable text, spaces inside allowed (CF's "m3 s-1",
+# "°C"), none at either end.
+UNIT_ALIAS_PATTERN = r"^[^\s\x00-\x1f\x7f]([^\x00-\x1f\x7f]{0,62}[^\s\x00-\x1f\x7f])?$"
 SLUG_PATTERN = r"^[a-z][a-z0-9_]{0,59}$"
 # ISO 8601 durations with fixed parts only (P1D, PT1H, PT15M, P1Y2M).
 DURATION_PATTERN = r"^P(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(\d+H)?(\d+M)?(\d+S)?)?$"
@@ -709,6 +712,17 @@ class UnitCreate(DomainScope):
     to_si: float = Field(gt=0, description="si = value * to_si + offset")
     offset: float = 0.0
     description: str | None = Field(default=None, max_length=1000)
+    label: str | None = Field(
+        default=None, max_length=32, description="How to show it, e.g. ft³/s, °C"
+    )
+    aliases: list[Annotated[str, Field(pattern=UNIT_ALIAS_PATTERN)]] = Field(
+        default_factory=list,
+        max_length=20,
+        description=(
+            "Other spellings accepted wherever a unit is given (e.g. CF's ft3 s-1, "
+            "cfs); stored and returned as the symbol"
+        ),
+    )
 
 
 class UnitOut(BaseModel):
@@ -719,7 +733,19 @@ class UnitOut(BaseModel):
     to_si: float
     offset: float
     description: str | None
+    label: str | None = Field(
+        default=None, description="How to show it (null: the symbol), e.g. ft³/s"
+    )
+    aliases: list[str] = Field(
+        default_factory=list,
+        description="Other spellings accepted for it, e.g. CF's (ft3 s-1)",
+    )
     project: str | None = Field(description="null for a public row")
+
+    @field_validator("aliases", mode="before")
+    @classmethod
+    def _no_aliases(cls, value):
+        return value or []
 
 
 PeriodForm = Literal["instant", "duration", "calendar", "absolute"]

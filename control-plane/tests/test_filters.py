@@ -135,14 +135,14 @@ def test_off_list_filters_are_refused(text, why):
         compile_filter(text, SERIES)
 
 
-def table():
+def table(text=pa.string()):
     times = [datetime(2026, 1, 1, h, tzinfo=UTC) for h in (0, 1, 2)]
     return pa.table(
         {
-            "series_key": ["a", "b", "a"],
+            "series_key": pa.array(["a", "b", "a"], text),
             "value_time": pa.array(times, pa.timestamp("us", tz="UTC")),
             "value": [1.0, 2.0, None],
-            "qualifier": ["P", None, "A"],
+            "qualifier": pa.array(["P", None, "A"], text),
         }
     )
 
@@ -170,9 +170,11 @@ def table():
         ("value_time - INTERVAL '90' MINUTE >= '2026-01-01T00:00:00Z'", ["a"]),
     ],
 )
-def test_the_rest_is_evaluated_on_the_rows(text, keys):
+# Iceberg reads give large strings, literals plain ones.
+@pytest.mark.parametrize("strings", [pa.string(), pa.large_string()])
+def test_the_rest_is_evaluated_on_the_rows(text, keys, strings):
     compiled = compile_filter(text, SERIES)
-    rows = table()
+    rows = table(strings)
     if compiled.pushdown is not None:  # what the scan would do
         bound = bind(iceberg_schema(SERIES), compiled.pushdown, case_sensitive=True)
         rows = rows.filter(expression_to_pyarrow(bound))

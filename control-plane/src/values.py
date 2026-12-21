@@ -3,8 +3,10 @@ a period, in one unit, thinned to at most so many points per dataset (as VeriRac
 ``api/values.py``).
 
 Datasets are the project's or ``public.<name>``, read as the caller. Secondary series
-match the primary one through a crosswalk (``relation``: ``left_key`` to
-``right_key``) or a series attribute both series tables have (``on_attribute``).
+match the primary one through a crosswalk (``relation``, either way round) or a series
+attribute both series tables have (``on_attribute``); without either, by key. Keys are
+source IDs, so they match only within a location layer (or, with none, a series table),
+as in evaluations.
 """
 
 from __future__ import annotations
@@ -18,13 +20,14 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from sqlalchemy.orm import Session
 from teehr_core.durations import parse_duration
+from teehr_core.engine import PlanError, key_scope, relation_direction
 
 from src.dashboard_spec import Values
 from src.dataset_types import CROSSWALK, TIMESERIES
-from src.domains import lookup
+from src.domains import lookup, unit_symbol
 from src.expressions import compile_filter
 from src.models import Dataset, Project, Unit
-from src.refs import Resolved, resolve
+from src.refs import Resolved, named, qualified, resolve
 from src.tables import Tables, Token
 
 #: The columns that tell a hydrograph's lines apart.
@@ -130,26 +133,51 @@ def _series_table(session: Session, found: Resolved) -> Resolved | None:
     return resolve(session, found.project, name) if name else None
 
 
+def _scope(found: Resolved, layer: str | None = None) -> str | None:
+    """Where ``found``'s series keys are unique (a series' own ``layer``, else its
+    dataset's), named across projects."""
+    return key_scope(
+        layer or named(found, "location_layer"), named(found, "series_table")
+    )
+
+
 def _matching(
     session: Session,
     reader: _Reader,
     v: Values,
-    ref: str,
     found: Resolved,
-    primary: Resolved | None,
+    anchor: Resolved,
     key: str,
     relation: Resolved | None,
 ) -> list[str]:
-    """The series of ``ref`` a hydrograph of ``key`` draws."""
-    if ref == v.primary or (relation is None and v.on_attribute is None):
+    """The series of ``found`` a hydrograph of ``key``, a series of ``anchor`` (the
+    primary dataset, else the first), draws."""
+    if found is anchor:
         return [key]
     if relation is not None:
-        rows = reader.rows(
-            relation, ("right_key",), f"left_key = {_str(key)}", limit=MAX_MATCHES
+        try:
+            backwards = relation_direction(
+                str(v.relation),
+                named(relation, "left_series_table"),
+                named(relation, "right_series_table"),
+                named(anchor, "series_table"),
+                [named(found, "series_table")],
+            )
+        except PlanError as exc:
+            raise ValuesProblem(422, str(exc)) from None
+        mine, theirs = (
+            ("right_key", "left_key") if backwards else ("left_key", "right_key")
         )
-        return sorted({str(k) for k in rows.column("right_key").to_pylist()})
+        rows = reader.rows(
+            relation, (theirs,), f"{mine} = {_str(key)}", limit=MAX_MATCHES
+        )
+        return sorted({str(k) for k in rows.column(theirs).to_pylist()})
+    if v.on_attribute is None:
+        scope = _own_scope(session, reader, anchor, key)
+        same = scope is not None and scope == _own_scope(session, reader, found, key)
+        return [key] if same else []
     attribute = str(v.on_attribute)
-    mine = _series_table(session, primary) if primary else None
+    mine = _series_table(session, anchor)
     theirs = _series_table(session, found)
     if mine is None or theirs is None:
         raise ValuesProblem(
@@ -160,15 +188,55 @@ def _matching(
             raise ValuesProblem(
                 422, f"'{table.dataset.name}' has no attribute '{attribute}'"
             )
-    got = reader.rows(mine, (attribute,), f"series_key = {_str(key)}", limit=1)
+    keyed = attribute in ("series_key", "location_key")  # matched within a scope
+    got = reader.rows(
+        mine, _layered(mine, (attribute,), keyed), f"series_key = {_str(key)}", limit=1
+    )
     if got.num_rows == 0 or got.column(attribute)[0].as_py() is None:
         return []
     shared = got.column(attribute)[0].as_py()
     literal = _str(str(shared)) if isinstance(shared, str) else repr(shared)
     rows = reader.rows(
-        theirs, ("series_key",), f"{attribute} = {literal}", limit=MAX_MATCHES
+        theirs, _layered(theirs, ("series_key",), keyed), f"{attribute} = {literal}",
+        limit=MAX_MATCHES,
+    )  # fmt: skip
+    keys = rows.column("series_key").to_pylist()
+    if keyed:
+        scope = _scope(anchor, _layer(mine, got, 0))
+        keys = [
+            k for i, k in enumerate(keys)
+            if scope is not None and _scope(found, _layer(theirs, rows, i)) == scope
+        ]  # fmt: skip
+    return sorted({str(k) for k in keys})
+
+
+def _own_scope(
+    session: Session, reader: _Reader, found: Resolved, key: str
+) -> str | None:
+    """Where series ``key`` of ``found`` is unique: its own layer, else its dataset's."""
+    table = _series_table(session, found)
+    if table is None:
+        return _scope(found)
+    rows = reader.rows(
+        table, _layered(table, ("series_key",), True), f"series_key = {_str(key)}", limit=1
     )
-    return sorted({str(k) for k in rows.column("series_key").to_pylist()})
+    return _scope(found, _layer(table, rows, 0) if rows.num_rows else None)
+
+
+def _layered(table: Resolved, columns: tuple[str, ...], keyed: bool) -> tuple[str, ...]:
+    """``columns``, with the series' own location layer when keys are matched and
+    series table ``table`` has one."""
+    if keyed and "location_layer" in {c["name"] for c in table.dataset.columns or []}:
+        return (*columns, "location_layer")
+    return columns
+
+
+def _layer(table: Resolved, rows: pa.Table, i: int) -> str | None:
+    """Row ``i``'s own location layer (series table ``table``'s), named across
+    projects."""
+    if "location_layer" not in rows.column_names:
+        return None
+    return qualified(table.project.name, rows.column("location_layer")[i].as_py())
 
 
 def _latest(reader: _Reader, session: Session, found: Resolved, keys: list[str]):
@@ -271,13 +339,12 @@ def hydrograph(
     relation = (
         _dataset(session, project, v.relation, {CROSSWALK}) if v.relation else None
     )
-    primary = found[0] if v.primary else None
     reader = _Reader(tables, token)
-    unit = unit or (found[0].dataset.properties or {}).get("unit")
-    keys = [
-        _matching(session, reader, v, ref, f, primary, key, relation)
-        for ref, f in zip(refs, found, strict=True)
-    ]
+    if unit:
+        unit = unit_symbol(session, unit, project.id) or unit  # an alias: its symbol
+    else:
+        unit = (found[0].dataset.properties or {}).get("unit")
+    keys = [_matching(session, reader, v, f, found[0], key, relation) for f in found]
     start, end = v.start, v.end
     if v.period and keys[0]:
         last = _latest(reader, session, found[0], keys[0])

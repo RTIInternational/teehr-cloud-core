@@ -7,6 +7,7 @@ environments:
 dependencies:
   - deploy.jupyter-namespace
   - build.teehr-jupyter-driver-image-edge
+  - build.teehr-jupyter-v1-image
 spec:
   manifestTemplates:
     - manifests/jupyterhub-profile-list-local.configmap.yaml.tpl

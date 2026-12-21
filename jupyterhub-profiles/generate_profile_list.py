@@ -16,6 +16,10 @@ from typing import Any
 STABLE_IMAGE = "${actions.build.teehr-jupyter-driver-image-stable.outputs.deploymentImageId}"
 PREVIOUS_IMAGE = "${actions.build.teehr-jupyter-driver-image-previous.outputs.deploymentImageId}"
 EDGE_IMAGE = "${actions.build.teehr-jupyter-driver-image-edge.outputs.deploymentImageId}"
+# TEEHR v1 (teehr-cloud-core jupyterhub-docker/Dockerfile.jupyter-v1).
+V1_IMAGE = "${actions.build.teehr-jupyter-v1-image.outputs.deploymentImageId}"
+#: Where v1 notebooks reach the API: the control plane, in the cluster.
+V1_API_URL = "http://teehr-control-plane:8000"
 # Built outside the deployment (RTIInternational/hefs-fews-hub) and pushed to
 # each cluster's registry, which the deploy target sets.
 HEFS_V033_IMAGE = "${var.remoteCluster.ecrRegistry}/hefs-fews-hub:v0.3.3"
@@ -154,6 +158,7 @@ def _build_profile(spec: dict[str, Any]) -> dict[str, Any]:
     if spec["include_hefs_choices"]:
         choices.update(_hefs_choices(suffix=suffix))
     choices.update(standard)
+    choices["v1-xlarge"] = _v1_choice(suffix=suffix, project_id=spec["project_id"])
 
     return {
         "display_name": spec["display_name"],
@@ -171,6 +176,27 @@ def _build_profile(spec: dict[str, Any]) -> dict[str, Any]:
             }
         },
     }
+
+
+def _v1_choice(*, suffix: str, project_id: str) -> dict[str, Any]:
+    """TEEHR v1 on the project's XL nodes: the v1 image, the API's address, and no
+    Kubernetes token (v1 notebooks reach data through the API, and start nothing in
+    the cluster). A choice's ``environment`` replaces the profile's, so it carries
+    the project id too."""
+    choice = _choice(
+        "TEEHR v1 (preview) - XL (4 cores, 32 GB memory)",
+        V1_IMAGE,
+        _nodegroup("xlarge", suffix),
+        "32G",
+        4,
+    )
+    choice["kubespawner_override"].update(
+        {
+            "automount_service_account_token": False,
+            "environment": {"TEEHR_PROJECT_ID": project_id, "TEEHR_API_URL": V1_API_URL},
+        }
+    )
+    return choice
 
 
 def generate(specs_path: Path, out_path: Path) -> None:

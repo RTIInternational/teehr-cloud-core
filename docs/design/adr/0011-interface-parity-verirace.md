@@ -85,3 +85,7 @@ at larger scale.
 - **Shared text moved (2026-11-15):** the parts shared with VeriRace are maintained in
   [teehr-shared-eval-spec](https://github.com/RTIInternational/teehr-shared-eval-spec) and changed
   there by PR; this ADR keeps the decision and its rationale.
+- **Amended 2026-12-14 (#357):** VeriRace is a guide, not a constraint. Follow it where it helps;
+  where a different choice is better in the long run, make it and write down why, in the ADR that
+  makes it and in teehr-shared-eval-spec's known differences. v1 is expected to supersede
+  VeriRace. First case: native location keys (ADR-0010).

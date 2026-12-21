@@ -25,6 +25,17 @@ data:
                   "kubespawner_override": {
                     "image": "${actions.build.teehr-jupyter-driver-image-edge.outputs.deploymentImageId}"
                   }
+                },
+                "v1": {
+                  "display_name": "TEEHR v1 (preview)",
+                  "kubespawner_override": {
+                    "image": "${actions.build.teehr-jupyter-v1-image.outputs.deploymentImageId}",
+                    "automount_service_account_token": false,
+                    "environment": {
+                      "TEEHR_PROJECT_ID": "TEEHR",
+                      "TEEHR_API_URL": "http://teehr-control-plane:8000"
+                    }
+                  }
                 }
               }
             }
@@ -32,6 +43,9 @@ data:
           "kubespawner_override": {
             "node_selector": {
               "teehr-hub/nodegroup-name": "nb-r5-xlarge"
+            },
+            "environment": {
+              "TEEHR_PROJECT_ID": "TEEHR"
             }
           }
         },
