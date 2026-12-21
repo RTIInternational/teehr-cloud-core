@@ -2447,102 +2447,6 @@
         "title": "GeneratedInput",
         "type": "object"
       },
-      "GriddedRunOut": {
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "created_by": {
-            "title": "Created By",
-            "type": "string"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "finished_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Finished At"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "description": "weights | mean_areal",
-            "title": "Kind",
-            "type": "string"
-          },
-          "result": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "When it succeeded: the dataset written, its rows and snapshots",
-            "title": "Result"
-          },
-          "started_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
-          },
-          "status": {
-            "description": "queued | running | succeeded | failed | cancelled",
-            "title": "Status",
-            "type": "string"
-          },
-          "task": {
-            "additionalProperties": true,
-            "description": "What the run was asked to do",
-            "title": "Task",
-            "type": "object"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "status",
-          "task",
-          "result",
-          "error",
-          "created_by",
-          "created_at",
-          "started_at",
-          "finished_at"
-        ],
-        "title": "GriddedRunOut",
-        "type": "object"
-      },
       "Guard": {
         "additionalProperties": false,
         "description": "Null metrics where a group's data is too thin to trust them, and say why.\n\nConditions apply to each group's observations; ``metrics`` (output names) limits\nwhich metrics a guard nulls (default: all of the stage's). A tripped guard nulls the\nmetrics and their bootstrap intervals, and the stage's ``null_reason`` column says\nwhy, e.g. ``nse, kge: obs std 0.004 < 0.01``.",
@@ -5135,7 +5039,7 @@
                 "type": "null"
               }
             ],
-            "description": "The evaluation's slug",
+            "description": "An evaluation run's evaluation (slug)",
             "title": "Evaluation"
           },
           "finished_at": {
@@ -5155,6 +5059,11 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "description": "evaluation | weights | mean_areal",
+            "title": "Kind",
+            "type": "string"
+          },
           "result": {
             "anyOf": [
               {
@@ -5165,7 +5074,7 @@
                 "type": "null"
               }
             ],
-            "description": "When it succeeded: rows, each input's snapshot, engine version",
+            "description": "When it succeeded: an evaluation run's rows, each input's snapshot and engine version; a gridded run's dataset written, its rows and snapshots",
             "title": "Result"
           },
           "results_dataset": {
@@ -5177,7 +5086,7 @@
                 "type": "null"
               }
             ],
-            "description": "The table its results are in: results_<slug>_v<version>, which keeps every run's rows (run_id says which); GET .../runs/{id}/results reads this run's",
+            "description": "An evaluation run's results table: results_<slug>_v<version>, which keeps every run's rows (run_id says which); GET .../runs/{id}/results reads this run's",
             "title": "Results Dataset"
           },
           "started_at": {
@@ -5197,6 +5106,19 @@
             "title": "Status",
             "type": "string"
           },
+          "task": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a weights or mean areal run was asked to do; none for an evaluation run (its evaluation and version say)",
+            "title": "Task"
+          },
           "version": {
             "anyOf": [
               {
@@ -5212,10 +5134,12 @@
         },
         "required": [
           "id",
+          "kind",
           "evaluation",
           "version",
           "status",
           "results_dataset",
+          "task",
           "result",
           "error",
           "created_by",
@@ -12262,561 +12186,6 @@
         ]
       }
     },
-    "/v1/projects/{name}/gridded-runs": {
-      "get": {
-        "description": "The project's gridded runs, newest first. Needs the read role.",
-        "operationId": "list_gridded_runs",
-        "parameters": [
-          {
-            "description": "Project name",
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "description": "Project name",
-              "pattern": "^[a-z][a-z0-9_]{0,59}$",
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Runs per page",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "Runs per page",
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Only runs started before this (the next page)",
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only runs started before this (the next page)",
-              "title": "Before"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/GriddedRunOut"
-                  },
-                  "title": "Response List Gridded Runs",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Missing or invalid access token"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "No such project (or the caller isn't a member), member or user"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorOut"
-                }
-              }
-            },
-            "description": "Invalid request"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "List Gridded Runs",
-        "tags": [
-          "gridded runs"
-        ]
-      },
-      "post": {
-        "description": "Start a weights or mean areal run (write role): 202 with the run, followed with\n`GET \u2026/gridded-runs/{id}`. The repo is read with your Icechunk access, so a repo\nyou may not read fails the run.",
-        "operationId": "start_gridded_run",
-        "parameters": [
-          {
-            "description": "Project name",
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "description": "Project name",
-              "pattern": "^[a-z][a-z0-9_]{0,59}$",
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "discriminator": {
-                  "mapping": {
-                    "mean_areal": "#/components/schemas/MeanArealRunCreate",
-                    "weights": "#/components/schemas/WeightsRunCreate"
-                  },
-                  "propertyName": "kind"
-                },
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/WeightsRunCreate"
-                  },
-                  {
-                    "$ref": "#/components/schemas/MeanArealRunCreate"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GriddedRunOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Missing or invalid access token"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Signed in, but without the project role this needs"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "No such project (or the caller isn't a member), member or user"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorOut"
-                }
-              }
-            },
-            "description": "Invalid request"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Too many jobs running in the project; retry when one finishes"
-          },
-          "502": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "A Keycloak or Polaris call failed"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Provisioning or user lookup isn't configured, or Keycloak is down"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Start Gridded Run",
-        "tags": [
-          "gridded runs"
-        ]
-      }
-    },
-    "/v1/projects/{name}/gridded-runs/{run_id}": {
-      "get": {
-        "description": "A gridded run's status and, once it has succeeded, what it wrote. Needs the\nread role.",
-        "operationId": "get_gridded_run",
-        "parameters": [
-          {
-            "description": "Project name",
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "description": "Project name",
-              "pattern": "^[a-z][a-z0-9_]{0,59}$",
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GriddedRunOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Missing or invalid access token"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "No such project (or the caller isn't a member), member or user"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorOut"
-                }
-              }
-            },
-            "description": "Invalid request"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Get Gridded Run",
-        "tags": [
-          "gridded runs"
-        ]
-      }
-    },
-    "/v1/projects/{name}/gridded-runs/{run_id}/cancel": {
-      "post": {
-        "description": "Stop a gridded run that's queued or running; what it would have written isn't\n(a run commits once, at its end). Needs the write role.",
-        "operationId": "cancel_gridded_run",
-        "parameters": [
-          {
-            "description": "Project name",
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "description": "Project name",
-              "pattern": "^[a-z][a-z0-9_]{0,59}$",
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GriddedRunOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Missing or invalid access token"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Signed in, but without the project role this needs"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "No such project (or the caller isn't a member), member or user"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Conflicts with the project's current state"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorOut"
-                }
-              }
-            },
-            "description": "Invalid request"
-          },
-          "502": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "A Keycloak or Polaris call failed"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Provisioning or user lookup isn't configured, or Keycloak is down"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Cancel Gridded Run",
-        "tags": [
-          "gridded runs"
-        ]
-      }
-    },
-    "/v1/projects/{name}/gridded-runs/{run_id}/logs": {
-      "get": {
-        "description": "A gridded run's log, oldest first. Poll with ``after`` (the last line's ``id``)\nuntil ``ended``. Needs the read role.",
-        "operationId": "read_gridded_run_logs",
-        "parameters": [
-          {
-            "description": "Project name",
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "description": "Project name",
-              "pattern": "^[a-z][a-z0-9_]{0,59}$",
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Only lines after this one (its `id`)",
-            "in": "query",
-            "name": "after",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only lines after this one (its `id`)",
-              "title": "After"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 1000,
-              "maximum": 10000,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LogsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "Missing or invalid access token"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorOut"
-                }
-              }
-            },
-            "description": "No such project (or the caller isn't a member), member or user"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorOut"
-                }
-              }
-            },
-            "description": "Invalid request"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Read Gridded Run Logs",
-        "tags": [
-          "gridded runs"
-        ]
-      }
-    },
     "/v1/projects/{name}/members": {
       "get": {
         "operationId": "list_members",
@@ -13390,7 +12759,7 @@
     },
     "/v1/projects/{name}/runs": {
       "get": {
-        "description": "The project's runs of every evaluation, newest first. Needs the read role.",
+        "description": "The project's runs, newest first: its evaluation runs, unless ``kind`` asks\nfor other kinds. Needs the read role.",
         "operationId": "list_project_runs",
         "parameters": [
           {
@@ -13403,6 +12772,27 @@
               "pattern": "^[a-z][a-z0-9_]{0,59}$",
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "Only runs of these kinds (repeatable): evaluation, weights, mean_areal; default evaluation",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only runs of these kinds (repeatable): evaluation, weights, mean_areal; default evaluation",
+              "title": "Kind"
             }
           },
           {
@@ -13515,6 +12905,140 @@
         "tags": [
           "runs"
         ]
+      },
+      "post": {
+        "description": "Start a weights or mean areal run (write role): 202 with the run, followed with\n`GET \u2026/runs/{id}`. The repo is read with your Icechunk access, so a repo you may\nnot read fails the run. Evaluation runs start at `POST \u2026/evaluations/{slug}/runs`.",
+        "operationId": "start_project_run",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "mean_areal": "#/components/schemas/MeanArealRunCreate",
+                    "weights": "#/components/schemas/WeightsRunCreate"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WeightsRunCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MeanArealRunCreate"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Signed in, but without the project role this needs"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too many jobs running in the project; retry when one finishes"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "A Keycloak or Polaris call failed"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Provisioning or user lookup isn't configured, or Keycloak is down"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Start Project Run",
+        "tags": [
+          "runs"
+        ]
       }
     },
     "/v1/projects/{name}/runs/plan": {
@@ -13605,7 +13129,7 @@
     },
     "/v1/projects/{name}/runs/{run_id}": {
       "get": {
-        "description": "A run's status and, once it has succeeded, where its results are. Needs the\nread role.",
+        "description": "A run's status and, once it has succeeded, what it wrote. Needs the read\nrole.",
         "operationId": "get_run",
         "parameters": [
           {
@@ -13686,7 +13210,7 @@
     },
     "/v1/projects/{name}/runs/{run_id}/cancel": {
       "post": {
-        "description": "Stop a run that's queued or running. Its tables keep what an earlier run\nwrote (a run replaces them only as it finishes). Needs the write role.",
+        "description": "Stop a run that's queued or running. Its tables keep what an earlier run\nwrote (a run writes only as it finishes). Needs the write role.",
         "operationId": "cancel_run",
         "parameters": [
           {
@@ -13807,7 +13331,7 @@
     },
     "/v1/projects/{name}/runs/{run_id}/logs": {
       "get": {
-        "description": "A run's log: its plan, each shard (from every pod), its writes and outcome,\noldest first. Poll with ``after`` (the last line's ``id``) to follow it until\n``ended``. Needs the read role.",
+        "description": "A run's log: its plan, each shard or segment (from every pod), its writes and\noutcome, oldest first. Poll with ``after`` (the last line's ``id``) to follow it\nuntil ``ended``. Needs the read role.",
         "operationId": "read_run_logs",
         "parameters": [
           {

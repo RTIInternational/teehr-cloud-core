@@ -24,7 +24,7 @@ from tests.test_ingest import jobs as jobs  # noqa: F401  (fixture)
 from tests.test_layers import create, layer, timeseries
 from tests.test_uploads import staging as staging  # noqa: F401  (fixture)
 
-RUNS = "/v1/projects/flood/gridded-runs"
+RUNS = "/v1/projects/flood/runs"
 REPO = "nwm31_forcing_analysis_assim_hawaii"
 BODY = {"kind": "weights", "repo": REPO, "layer": "basins"}
 MEAN_AREAL = {
@@ -107,7 +107,7 @@ def test_weights_run_acts_as_its_caller(client, tables, gridded):  # noqa: F811
 
     done = client.get(f"{RUNS}/{run['id']}", headers=ALICE).json()
     assert done["status"] == "succeeded" and done["result"]["rows"] == 3
-    listed = client.get(RUNS, headers=ALICE).json()
+    listed = client.get(RUNS, params={"kind": "weights"}, headers=ALICE).json()
     assert [r["id"] for r in listed] == [run["id"]]
     assert client.post(f"{RUNS}/{run['id']}/cancel", headers=ALICE).status_code == 409
 
@@ -127,16 +127,25 @@ def test_cancel_stops_its_job(client, tables, gridded):  # noqa: F811
     assert kube.deleted
 
 
-def test_gridded_runs_stay_off_the_evaluation_routes(client, tables, gridded):  # noqa: F811
-    """Evaluation and gridded runs share the runs table; each route keeps to its kinds."""
+def test_runs_lists_evaluation_runs_unless_asked(client, tables, gridded):  # noqa: F811
+    """Every kind is a run; the list keeps to evaluation runs by default."""
     layer(client, name="basins")
     run = start(client).json()
-    evaluation_runs = "/v1/projects/flood/runs"
-    assert client.get(evaluation_runs, headers=ALICE).json() == []
+    assert run["evaluation"] is None and run["results_dataset"] is None
+
+    def listed(**params):
+        resp = client.get(RUNS, params=params, headers=ALICE)
+        assert resp.status_code == 200, resp.text
+        return [r["id"] for r in resp.json()]
+
+    assert listed() == [] and listed(kind="mean_areal") == []
     assert (
-        client.get(f"{evaluation_runs}/{run['id']}", headers=ALICE).status_code == 404
+        listed(kind="weights") == listed(kind=["weights", "mean_areal"]) == [run["id"]]
     )
-    assert [r["id"] for r in client.get(RUNS, headers=ALICE).json()] == [run["id"]]
+    assert client.get(RUNS, params={"kind": "nope"}, headers=ALICE).status_code == 422
+    got = client.get(f"{RUNS}/{run['id']}", headers=ALICE).json()
+    assert (got["kind"], got["task"]["layer"]) == ("weights", "basins")
+    assert client.get(f"{RUNS}/{run['id']}/results", headers=ALICE).status_code == 404
 
 
 def test_grid_name_must_match_the_repo():

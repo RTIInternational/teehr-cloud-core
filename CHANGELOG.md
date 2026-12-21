@@ -3,20 +3,25 @@
 ## Unreleased (gridded runs: weights and mean areal)
 
 ### Summary
-- A new run type for gridded work: `POST /v1/projects/{name}/gridded-runs` with `kind: weights` builds a layer's
+- New run kinds for gridded work, started with `POST /v1/projects/{name}/runs`: `kind: weights` builds a layer's
   coverage weights on an Icechunk repo's grid and writes them to the project's `weights` dataset (registered on the
   first run). The run acts as its caller, like evaluation runs.
 - `kind: mean_areal` averages a repo variable over a layer's polygons with those weights, for the written steps in a
   window (`start`, `end`), into a timeseries dataset whose location layer is that layer. One commit replaces the
   window's steps, so a rerun replaces rather than duplicates. It refuses weights built from polygons the layer has
   since changed, and converts the variable's unit (its `units` attribute, or `unit`) to the dataset's.
+- `/runs` covers every kind: get, logs and cancel work for any run, and `GET /runs` takes `kind` (repeatable;
+  default `evaluation`, so it lists what it did before). A run shows its `kind`, and a gridded run its `task`.
 - A mean areal run of several segments fans out across pods like an evaluation run (ADR-0017): the shard queue now
   belongs to the job, so any job kind can use it.
 
 ### What Changed
-- `control-plane/src/routes/gridded_runs.py`, `src/models.py`, `migrations/versions/0028_run_kinds.py`: gridded
-  runs' routes (start, list, get, logs, cancel), mirroring runs. Every run is a row of `runs`, which gains a `kind`
-  (`evaluation`, `weights`, `mean_areal`); `/runs` keeps to evaluation runs and `/gridded-runs` to gridded ones.
+- `control-plane/src/routes/runs.py`, `src/routes/gridded_runs.py`, `src/models.py`,
+  `migrations/versions/0028_run_kinds.py`: every run is a row of `runs`, which gains a `kind` (`evaluation`,
+  `weights`, `mean_areal`), and the run routes serve every kind; `POST /runs` starts weights and mean areal runs
+  (`gridded_runs.py` checks what they're asked and starts their jobs). Evaluation runs still start at
+  `POST /evaluations/{slug}/runs`, and their plan and results routes stay evaluation-only. `RunOut` gains `kind` and
+  `task` (none for evaluation runs).
 - `control-plane/src/routes/jobs.py`: what routes that start jobs share (the token's role check, starting the job
   as the caller, deleting it if its row isn't saved), used by evaluation runs, uploads, tiles and gridded runs; and
   what runs share (sync with the job, get, list, logs, cancel), for the kinds a route asks for. The token message now points
@@ -43,7 +48,9 @@
   of repos.
 
 ### Upgrading
-- Gridded runs need `GRIDDED_JOB_IMAGE` and `XPUBLISH_INTERNAL_URL`; without them the route answers 503.
+- Gridded runs need `GRIDDED_JOB_IMAGE` and `XPUBLISH_INTERNAL_URL`; without them `POST /runs` answers 503.
+- Clients: the run response gains `kind` and `task` (additive); `GET /runs` lists evaluation runs as before unless
+  `kind` asks for others.
 - teehr-core and teehr-icechunk are pinned to branch commits (teehr-core #50 plus segment attempts, teehr-icechunk
   segment attempts); they move to main commits before merge.
 - Fan-out is off unless `JOB_RUN_MAX_PODS` is set, as for evaluation runs (`RUN_SHARDS_PER_POD` segments a pod).

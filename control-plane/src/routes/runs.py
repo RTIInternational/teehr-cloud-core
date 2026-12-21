@@ -1,11 +1,13 @@
-"""Evaluation runs (Phase 5).
+"""Runs (Phase 5): evaluation runs, and gridded runs (weights, mean areal; ADR-0021).
 
-``GET /v1/projects/{name}/runs`` lists the project's runs, newest first.
-``POST /v1/projects/{name}/runs/plan`` checks an evaluation spec against the
+``GET /v1/projects/{name}/runs`` lists the project's runs, newest first (evaluation
+runs unless ``kind`` asks for others). ``POST /v1/projects/{name}/runs`` starts a
+weights or mean areal run; runs of a saved evaluation start at
+``POST .../evaluations/{slug}/runs``. ``GET .../runs/{id}`` follows any run, with its
+logs and cancel. ``POST .../runs/plan`` checks an evaluation spec against the
 project's datasets (and ``public.<name>`` ones) and says what a run will do, or
-everything that stops it, as 422 ``errors``; nothing runs. Runs of a saved
-evaluation start at ``POST .../evaluations/{slug}/runs``; ``GET .../runs/{id}``
-follows one, and ``GET .../runs/{id}/results`` reads its results.
+everything that stops it, as 422 ``errors``; nothing runs. ``GET .../runs/{id}/results``
+reads an evaluation run's results.
 
 A version's results table keeps every run's rows (``run_id`` says which; read as a
 dataset, it shows them all); pairs and state hold the latest run's.
@@ -24,15 +26,29 @@ from teehr_core.spec import load_spec
 
 from src.auth import Identity
 from src.config import Settings
-from src.errors import problem
+from src.delegation import Delegation, Sealer, get_delegation, get_sealer
+from src.errors import APIError, problem
 from src.evaluations import EVALUATION, SpecProblems, plan
 from src.formats import ARROW_STREAM, PARQUET
 from src.geometry import GEOJSON
-from src.kube import Kube, get_kube
+from src.kube import GRIDDED, Kube, get_kube
 from src.models import EvaluationVersion, JobStatus, Project, Role, Run
 from src.places import placer
-from src.routes.datasets import TablesDep, _distinct, _read_dataset, _require_tables
-from src.routes.jobs import find_run, latest_runs, run_logs, stop_run
+from src.routes import gridded_runs
+from src.routes.datasets import (
+    TablesDep,
+    _authorize_dataset_op,
+    _distinct,
+    _read_dataset,
+    _require_tables,
+)
+from src.routes.jobs import (
+    find_run,
+    latest_runs,
+    require_token_role,
+    run_logs,
+    stop_run,
+)
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
@@ -44,6 +60,9 @@ from src.routes.projects import (
 from src.schemas import DataPageOut, DistinctOut, LogsOut, SpecJson
 
 router = APIRouter(prefix="/v1/projects/{name}/runs", tags=["runs"])
+
+#: Every kind of run.
+RUN_KINDS = frozenset({EVALUATION, *GRIDDED})
 
 
 class ConversionOut(BaseModel):
@@ -133,17 +152,28 @@ class RunOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    evaluation: str | None = Field(description="The evaluation's slug")
+    kind: str = Field(description="evaluation | weights | mean_areal")
+    evaluation: str | None = Field(description="An evaluation run's evaluation (slug)")
     version: int | None = Field(description="The evaluation version it ran")
     status: str = Field(description="queued | running | succeeded | failed | cancelled")
     results_dataset: str | None = Field(
         description=(
-            "The table its results are in: results_<slug>_v<version>, which keeps every "
-            "run's rows (run_id says which); GET .../runs/{id}/results reads this run's"
+            "An evaluation run's results table: results_<slug>_v<version>, which keeps "
+            "every run's rows (run_id says which); GET .../runs/{id}/results reads this "
+            "run's"
+        )
+    )
+    task: dict[str, Any] | None = Field(
+        description=(
+            "What a weights or mean areal run was asked to do; none for an evaluation "
+            "run (its evaluation and version say)"
         )
     )
     result: dict[str, Any] | None = Field(
-        description="When it succeeded: rows, each input's snapshot, engine version"
+        description=(
+            "When it succeeded: an evaluation run's rows, each input's snapshot and "
+            "engine version; a gridded run's dataset written, its rows and snapshots"
+        )
     )
     error: str | None
     created_by: str
@@ -158,13 +188,45 @@ class RunOut(BaseModel):
 def run_out(run: Run) -> RunOut:
     task = run.task or {}
     return RunOut(
-        id=run.id, evaluation=task.get("evaluation"), version=task.get("version"),
-        status=run.status, results_dataset=task.get("results_dataset"),
+        id=run.id, kind=run.kind, evaluation=task.get("evaluation"),
+        version=task.get("version"), status=run.status,
+        results_dataset=task.get("results_dataset"),
+        task=gridded_runs.shown_task(task) if run.kind in GRIDDED else None,
         result=run.result, error=run.error, created_by=run.created_by,
         created_by_name=run.created_by_name,
         created_at=run.created_at, started_at=run.started_at,
         finished_at=run.finished_at,
     )  # fmt: skip
+
+
+@router.post(
+    "",
+    operation_id="start_project_run",
+    response_model=RunOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=_errors(401, 403, 404, 429, 502, 503),
+)
+def start_project_run(
+    name: ProjectName,
+    body: gridded_runs.GriddedRunCreate,
+    session: SessionDep,
+    identity: IdentityDep,
+    settings: SettingsDep,
+    kube: Annotated[Kube | None, Depends(get_kube)],
+    delegation: Annotated[Delegation | None, Depends(get_delegation)],
+    sealer: Annotated[Sealer | None, Depends(get_sealer)],
+):
+    """Start a weights or mean areal run (write role): 202 with the run, followed with
+    `GET …/runs/{id}`. The repo is read with your Icechunk access, so a repo you may
+    not read fails the run. Evaluation runs start at `POST …/evaluations/{slug}/runs`."""
+    project, my_role = _authorize_dataset_op(
+        session, name, identity, settings, Role.WRITE
+    )
+    require_token_role(project, my_role, identity, settings, "run")
+    run = gridded_runs.start(
+        session, settings, kube, delegation, sealer, identity, project, body
+    )
+    return run_out(run)
 
 
 @router.get(
@@ -179,6 +241,13 @@ def list_project_runs(
     identity: IdentityDep,
     settings: SettingsDep,
     kube: Annotated[Kube | None, Depends(get_kube)],
+    kind: Annotated[
+        list[str] | None,
+        Query(
+            description="Only runs of these kinds (repeatable): evaluation, weights, "
+            "mean_areal; default evaluation"
+        ),
+    ] = None,
     status_: Annotated[
         list[JobStatus] | None,
         Query(alias="status", description="Only runs in these states (repeatable)"),
@@ -192,10 +261,18 @@ def list_project_runs(
     ] = None,
     limit: Annotated[int, Query(ge=1, le=500, description="Runs per page")] = 50,
 ):
-    """The project's runs of every evaluation, newest first. Needs the read role."""
+    """The project's runs, newest first: its evaluation runs, unless ``kind`` asks
+    for other kinds. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
+    kinds = set(kind or [EVALUATION])
+    if unknown := kinds - RUN_KINDS:
+        raise APIError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"No run kind {', '.join(sorted(unknown))}; the kinds are "
+            f"{', '.join(sorted(RUN_KINDS))}",
+        )
     where = [Run.status.in_([s.value for s in status_])] if status_ else []
-    runs = latest_runs(session, kube, project, (EVALUATION,), before, limit, *where)
+    runs = latest_runs(session, kube, project, kinds, before, limit, *where)
     return [run_out(r) for r in runs]
 
 
@@ -213,10 +290,10 @@ def get_run(
     settings: SettingsDep,
     kube: Annotated[Kube | None, Depends(get_kube)],
 ):
-    """A run's status and, once it has succeeded, where its results are. Needs the
-    read role."""
+    """A run's status and, once it has succeeded, what it wrote. Needs the read
+    role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
-    return run_out(find_run(session, kube, project, run_id, (EVALUATION,)))
+    return run_out(find_run(session, kube, project, run_id, RUN_KINDS))
 
 
 @router.get(
@@ -391,12 +468,12 @@ def read_run_logs(
     ] = None,
     limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
 ):
-    """A run's log: its plan, each shard (from every pod), its writes and outcome,
-    oldest first. Poll with ``after`` (the last line's ``id``) to follow it until
-    ``ended``. Needs the read role."""
+    """A run's log: its plan, each shard or segment (from every pod), its writes and
+    outcome, oldest first. Poll with ``after`` (the last line's ``id``) to follow it
+    until ``ended``. Needs the read role."""
     project, _ = _authorize(session, name, identity, settings, Role.READ)
     return run_logs(
-        session, find_run(session, kube, project, run_id, (EVALUATION,)), after, limit
+        session, find_run(session, kube, project, run_id, RUN_KINDS), after, limit
     )
 
 
@@ -415,8 +492,8 @@ def cancel_run(
     kube: Annotated[Kube | None, Depends(get_kube)],
 ):
     """Stop a run that's queued or running. Its tables keep what an earlier run
-    wrote (a run replaces them only as it finishes). Needs the write role."""
+    wrote (a run writes only as it finishes). Needs the write role."""
     project, _ = _authorize(session, name, identity, settings, Role.WRITE)
-    run = find_run(session, kube, project, run_id, (EVALUATION,))
+    run = find_run(session, kube, project, run_id, RUN_KINDS)
     stop_run(session, kube, run)
     return run_out(run)

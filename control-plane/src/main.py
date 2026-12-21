@@ -34,7 +34,6 @@ from src.routes import (
     datasets,
     domains,
     evaluations,
-    gridded_runs,
     job_grants,
     me,
     projects,
@@ -109,7 +108,6 @@ app.include_router(domains.router)
 app.include_router(uploads.router)
 app.include_router(job_grants.router)
 app.include_router(runs.router)
-app.include_router(gridded_runs.router)
 app.include_router(evaluations.router)
 app.include_router(dashboards.router)
 app.include_router(tokens.router)

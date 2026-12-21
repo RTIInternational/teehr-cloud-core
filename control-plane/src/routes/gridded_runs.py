@@ -6,57 +6,31 @@ A mean areal run averages a repo variable over a layer's polygons with those wei
 for the written steps in a window, into a timeseries dataset keyed by the layer (the
 window's steps replaced in one commit). The job reads the repo with read-only
 credentials xpublish-api gives the caller, so only repos they may read can be used.
-Gridded runs are rows of ``runs`` (kind ``weights`` or ``mean_areal``), like evaluation
-runs; these routes keep to those kinds.
-
-- ``POST /v1/projects/{name}/gridded-runs`` starts one (write role); 202.
-- ``GET …/gridded-runs`` lists the project's, newest first; ``GET …/{id}`` follows one;
-  ``GET …/{id}/logs`` reads its log; ``POST …/{id}/cancel`` stops it.
+Gridded runs are rows of ``runs`` (kind ``weights`` or ``mean_areal``), started with
+``POST /v1/projects/{name}/runs`` and followed like every run (src.routes.runs); this
+module checks what they're asked and starts their jobs.
 """
 
-import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from fastapi import HTTPException, status
+from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from src.auth import Identity
+from src.config import Settings
 from src.dataset_types import TIMESERIES
-from src.delegation import Delegation, Sealer, get_delegation, get_sealer
+from src.delegation import Delegation, Sealer
 from src.errors import APIError
-from src.kube import GRIDDED, Kube, get_kube
-from src.models import Dataset, Project, Role, Run
+from src.kube import Kube
+from src.models import Dataset, Project, Run
 from src.refs import qualify
-from src.routes.datasets import _authorize_dataset_op, _layer, _weights
-from src.routes.jobs import (
-    commit_with_job,
-    find_run,
-    latest_runs,
-    require_token_role,
-    run_logs,
-    start_caller_job,
-    stop_run,
-)
-from src.routes.projects import (
-    IdentityDep,
-    ProjectName,
-    SessionDep,
-    SettingsDep,
-    _authorize,
-    _errors,
-)
-from src.schemas import (
-    DATASET_REF_PATTERN,
-    PROJECT_NAME_PATTERN,
-    LogsOut,
-    StrictInput,
-)
+from src.routes.datasets import _layer, _weights
+from src.routes.jobs import commit_with_job, start_caller_job
+from src.schemas import DATASET_REF_PATTERN, PROJECT_NAME_PATTERN, StrictInput
 
-router = APIRouter(prefix="/v1/projects/{name}/gridded-runs", tags=["gridded runs"])
-
-KubeDep = Annotated[Kube | None, Depends(get_kube)]
 REPO_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,199}$"
 
 
@@ -162,58 +136,27 @@ GriddedRunCreate = Annotated[
 ]
 
 
-class GriddedRunOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    kind: str = Field(description="weights | mean_areal")
-    status: str = Field(description="queued | running | succeeded | failed | cancelled")
-    task: dict[str, Any] = Field(description="What the run was asked to do")
-    result: dict[str, Any] | None = Field(
-        description="When it succeeded: the dataset written, its rows and snapshots"
-    )
-    error: str | None
-    created_by: str
-    created_at: datetime
-    started_at: datetime | None
-    finished_at: datetime | None
-
-
-def _out(run: Run) -> GriddedRunOut:
-    """The run, with its task's datasets as references."""
-    out = GriddedRunOut.model_validate(run)
-    task = dict(run.task)
-    task["layer"] = task["layer"]["ref"]
+def shown_task(task: dict) -> dict:
+    """A gridded run's task as its run shows it: its datasets as references."""
+    shown = dict(task)
+    shown["layer"] = task["layer"]["ref"]
     if "weights" in task:
-        task["weights"] = [w["ref"] for w in task["weights"]]
-    out.task = task
-    return out
+        shown["weights"] = [w["ref"] for w in task["weights"]]
+    return shown
 
 
-@router.post(
-    "",
-    operation_id="start_gridded_run",
-    response_model=GriddedRunOut,
-    status_code=status.HTTP_202_ACCEPTED,
-    responses=_errors(401, 403, 404, 429, 502, 503),
-)
-def start_gridded_run(
-    name: ProjectName,
-    body: GriddedRunCreate,
-    session: SessionDep,
-    identity: IdentityDep,
-    settings: SettingsDep,
-    kube: KubeDep,
-    delegation: Annotated[Delegation | None, Depends(get_delegation)],
-    sealer: Annotated[Sealer | None, Depends(get_sealer)],
-) -> GriddedRunOut:
-    """Start a weights or mean areal run (write role): 202 with the run, followed with
-    `GET …/gridded-runs/{id}`. The repo is read with your Icechunk access, so a repo
-    you may not read fails the run."""
-    project, my_role = _authorize_dataset_op(
-        session, name, identity, settings, Role.WRITE
-    )
-    require_token_role(project, my_role, identity, settings, "run")
+def start(
+    session: Session,
+    settings: Settings,
+    kube: Kube | None,
+    delegation: Delegation | None,
+    sealer: Sealer | None,
+    identity: Identity,
+    project: Project,
+    body: WeightsRunCreate | MeanArealRunCreate,
+) -> Run:
+    """Start a weights or mean areal run's job as the caller; 503 if gridded runs
+    aren't configured."""
     if (
         kube is None
         or delegation is None
@@ -242,7 +185,7 @@ def start_gridded_run(
     session.add(run)
     commit_with_job(session, kube, job)
     session.refresh(run)
-    return _out(run)
+    return run
 
 
 def _weights_task(session: Session, project: Project, body: WeightsRunCreate) -> dict:
@@ -312,94 +255,3 @@ def _mean_areal_task(
         },
         "weights": list(weights.values()),
     }
-
-
-@router.get(
-    "",
-    operation_id="list_gridded_runs",
-    response_model=list[GriddedRunOut],
-    responses=_errors(401, 404),
-)
-def list_gridded_runs(
-    name: ProjectName,
-    session: SessionDep,
-    identity: IdentityDep,
-    settings: SettingsDep,
-    kube: KubeDep,
-    limit: Annotated[int, Query(ge=1, le=500, description="Runs per page")] = 50,
-    before: Annotated[
-        datetime | None,
-        Query(description="Only runs started before this (the next page)"),
-    ] = None,
-) -> list[GriddedRunOut]:
-    """The project's gridded runs, newest first. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
-    runs = latest_runs(session, kube, project, GRIDDED, before, limit)
-    return [_out(r) for r in runs]
-
-
-@router.get(
-    "/{run_id}",
-    operation_id="get_gridded_run",
-    response_model=GriddedRunOut,
-    responses=_errors(401, 404),
-)
-def get_gridded_run(
-    name: ProjectName,
-    run_id: uuid.UUID,
-    session: SessionDep,
-    identity: IdentityDep,
-    settings: SettingsDep,
-    kube: KubeDep,
-) -> GriddedRunOut:
-    """A gridded run's status and, once it has succeeded, what it wrote. Needs the
-    read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
-    return _out(find_run(session, kube, project, run_id, GRIDDED))
-
-
-@router.get(
-    "/{run_id}/logs",
-    operation_id="read_gridded_run_logs",
-    response_model=LogsOut,
-    responses=_errors(401, 404),
-)
-def read_gridded_run_logs(
-    name: ProjectName,
-    run_id: uuid.UUID,
-    session: SessionDep,
-    identity: IdentityDep,
-    settings: SettingsDep,
-    kube: KubeDep,
-    after: Annotated[
-        int | None, Query(description="Only lines after this one (its `id`)")
-    ] = None,
-    limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
-) -> LogsOut:
-    """A gridded run's log, oldest first. Poll with ``after`` (the last line's ``id``)
-    until ``ended``. Needs the read role."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
-    run = find_run(session, kube, project, run_id, GRIDDED)
-    return run_logs(session, run, after, limit)
-
-
-@router.post(
-    "/{run_id}/cancel",
-    operation_id="cancel_gridded_run",
-    response_model=GriddedRunOut,
-    responses=_errors(401, 403, 404, 409, 502, 503),
-)
-def cancel_gridded_run(
-    name: ProjectName,
-    run_id: uuid.UUID,
-    session: SessionDep,
-    identity: IdentityDep,
-    settings: SettingsDep,
-    kube: KubeDep,
-) -> GriddedRunOut:
-    """Stop a gridded run that's queued or running; what it would have written isn't
-    (a run commits once, at its end). Needs the write role."""
-    project, _ = _authorize(session, name, identity, settings, Role.WRITE)
-    run = find_run(session, kube, project, run_id, GRIDDED)
-    stop_run(session, kube, run)
-    return _out(run)
