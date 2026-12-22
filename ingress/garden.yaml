@@ -1,6 +1,8 @@
 kind: Deploy
 type: kubernetes
 name: jupyterhub-ingress
+dependencies:
+  - deploy.jupyter-namespace
 spec:
   manifestTemplates:
     - manifests/hub.yaml.tpl

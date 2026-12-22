@@ -50,6 +50,13 @@ class MeOut(BaseModel):
     projects: list[MembershipOut] = Field(
         description="Projects the caller is a member of, with their role"
     )
+    roles: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The caller's realm roles, as their token carries them (for a personal "
+            "token, its session's), e.g. whether they may use the hosted MCP server"
+        ),
+    )
     token: TokenUsedOut | None = Field(
         default=None, description="Set when the request used a personal token"
     )
@@ -86,6 +93,7 @@ def get_me(session: SessionDep, identity: IdentityDep, settings: SettingsDep) ->
             or identity.has_any_role(creators),
         ),
         projects=[MembershipOut(project=name, role=role) for name, role in rows],
+        roles=sorted(identity.roles),
         token=token,
     )
 

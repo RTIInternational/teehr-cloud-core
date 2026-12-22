@@ -11,7 +11,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: jupyter
-  namespace: ${environment.namespace}
+  namespace: ${var.jupyterNamespace || environment.namespace}
   ${if environment.name == "remote" && (var.irsa.jupyterRoleArn || "") != ""}
   annotations:
     eks.amazonaws.com/role-arn: ${var.irsa.jupyterRoleArn}
