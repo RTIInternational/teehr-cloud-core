@@ -50,7 +50,7 @@ from src.registry import GrantContext, JobKind, Outcome
 from src.routes.projects import SessionDep, SettingsDep
 from src.staging import Staging, get_staging, get_tiles
 from src.tables import TableError, Tables, get_tables
-from src.tiles import finish_build, object_key
+from src.tiles import finish_build, job_layer, object_key
 from src.write_reports import WriteReportIn, record_reported
 
 router = APIRouter(prefix="/v1/job-grants", include_in_schema=False)
@@ -447,8 +447,7 @@ def start_tiles(
     session.commit()
     return {
         "id": str(build_id),
-        "layer": {"project": project.name, "name": layer.name,
-                  "columns": layer.columns or []},
+        "layer": job_layer(project, layer),
         "upload_url": tiles.internal_upload_url(build.object_key, 6 * 3600),
     }  # fmt: skip
 

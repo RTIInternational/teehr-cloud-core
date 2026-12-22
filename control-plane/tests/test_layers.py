@@ -73,6 +73,7 @@ def test_register_a_layer(client, tables):  # noqa: F811
     assert body["kind"] == "layer" and body["layer"] == {
         "source": "USGS",
         "tiles": None,
+        "tile_settings": None,
     }
     assert [c["name"] for c in body["columns"]] == [
         "location_key", "name", "geometry",

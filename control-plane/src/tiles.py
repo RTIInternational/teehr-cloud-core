@@ -16,6 +16,12 @@ def object_key(project: Project, layer: Dataset, build: uuid.UUID) -> str:
     return f"{project.id}/{layer.id}/{build}.pmtiles"
 
 
+def job_layer(project: Project, layer: Dataset) -> dict:
+    """The layer a tiles build reads, and how it's tiled, as its job takes them."""
+    return {"project": project.name, "name": layer.name, "columns": layer.columns or [],
+            "tile_settings": (layer.properties or {}).get("tile_settings")}  # fmt: skip
+
+
 def layer_prefix(project_id: uuid.UUID, layer_id: uuid.UUID) -> str:
     """Where a layer's archives are: deleted with it."""
     return f"{project_id}/{layer_id}/"

@@ -326,6 +326,47 @@ class TimeseriesCreate(StrictInput):
         return self
 
 
+#: The deepest zoom a layer's tile settings may name.
+MAX_ZOOM = 16
+
+
+class TileSettings(StrictInput):
+    """How a layer's vector tiles are built (ADR-0026, Notes 2026-12-22). Unset: the
+    defaults for its geometry."""
+
+    min_zoom: int | None = Field(
+        default=None, ge=0, le=MAX_ZOOM,
+        description="The shallowest zoom with tiles (default 0): a dense layer is "
+        "unreadable zoomed far out, and its widest tiles are the slowest to build",
+    )  # fmt: skip
+    max_zoom: int | None = Field(
+        default=None, ge=0, le=MAX_ZOOM,
+        description="The deepest zoom (default: guessed from the features' spacing)",
+    )  # fmt: skip
+    attributes: list[str] = Field(
+        default_factory=list, max_length=10,
+        description="Attributes each feature carries besides its key and name, for "
+        "maps that filter or style by them (each one in every tile adds to its size)",
+    )  # fmt: skip
+    keep_all: bool = Field(
+        default=False,
+        description="Keep every feature at every zoom, never thinned or merged, for "
+        "maps that need each one (tiles grow instead: set a min_zoom)",
+    )
+
+    @model_validator(mode="after")
+    def _zooms(self):
+        if None not in (self.min_zoom, self.max_zoom) and self.min_zoom > self.max_zoom:
+            raise ValueError("min_zoom is deeper than max_zoom")
+        return self
+
+    def check_attributes(self, names: set[str]) -> None:
+        """Its attributes must be the layer's."""
+        unknown = [a for a in self.attributes if a not in names]
+        if unknown:
+            raise ValueError(f"tile attributes that aren't the layer's: {unknown}")
+
+
 class LayerCreate(StrictInput):
     """A `layer` dataset: locations keyed by `location_key`, with WKB geometry in
     EPSG:4326 and attribute columns."""
@@ -339,6 +380,10 @@ class LayerCreate(StrictInput):
     attributes: list[DatasetColumn] = Field(
         default_factory=list, max_length=200, description="Attribute columns"
     )
+    tile_settings: TileSettings | None = Field(
+        default=None,
+        description="How its vector tiles are built (default: by geometry)",
+    )
 
     @field_validator("attributes")
     @classmethod
@@ -347,6 +392,12 @@ class LayerCreate(StrictInput):
             if col.name.lower() in LAYER_COLUMNS:
                 raise ValueError(f"'{col.name}' is a layer column")
         return _unique_names(columns)
+
+    @model_validator(mode="after")
+    def _tile_attributes(self):
+        if self.tile_settings is not None:
+            self.tile_settings.check_attributes({c.name for c in self.attributes})
+        return self
 
 
 class CrosswalkCreate(StrictInput):
@@ -493,6 +544,9 @@ class LayerOut(BaseModel):
         default=None,
         description="Its vector tiles, once built (GET .../tiles.pmtiles serves them)",
     )
+    tile_settings: TileSettings | None = Field(
+        default=None, description="How its vector tiles are built (null: by geometry)"
+    )
 
 
 class TilesBuildOut(BaseModel):
@@ -559,6 +613,11 @@ class MeanArealOut(BaseModel):
 
 class DatasetUpdate(StrictInput):
     description: str | None = Field(default=None, max_length=2000)
+    tile_settings: TileSettings | None = Field(
+        default=None,
+        description="A layer's tile settings (null: by geometry). The next build uses "
+        "them: `PUT …/tiles?force=true` rebuilds now",
+    )
 
 
 class DatasetOut(BaseModel):

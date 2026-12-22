@@ -1792,6 +1792,17 @@
               }
             ],
             "title": "Description"
+          },
+          "tile_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TileSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A layer's tile settings (null: by geometry). The next build uses them: `PUT \u2026/tiles?force=true` rebuilds now"
           }
         },
         "title": "DatasetUpdate",
@@ -3182,6 +3193,17 @@
             ],
             "title": "Source"
           },
+          "tile_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TileSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its vector tiles are built (default: by geometry)"
+          },
           "type": {
             "const": "layer",
             "title": "Type",
@@ -3208,6 +3230,17 @@
               }
             ],
             "title": "Source"
+          },
+          "tile_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TileSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its vector tiles are built (null: by geometry)"
           },
           "tiles": {
             "anyOf": [
@@ -6049,6 +6082,57 @@
           "metrics"
         ],
         "title": "Stage",
+        "type": "object"
+      },
+      "TileSettings": {
+        "additionalProperties": false,
+        "description": "How a layer's vector tiles are built (ADR-0026, Notes 2026-12-22). Unset: the\ndefaults for its geometry.",
+        "properties": {
+          "attributes": {
+            "description": "Attributes each feature carries besides its key and name, for maps that filter or style by them (each one in every tile adds to its size)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Attributes",
+            "type": "array"
+          },
+          "keep_all": {
+            "default": false,
+            "description": "Keep every feature at every zoom, never thinned or merged, for maps that need each one (tiles grow instead: set a min_zoom)",
+            "title": "Keep All",
+            "type": "boolean"
+          },
+          "max_zoom": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deepest zoom (default: guessed from the features' spacing)",
+            "title": "Max Zoom"
+          },
+          "min_zoom": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shallowest zoom with tiles (default 0): a dense layer is unreadable zoomed far out, and its widest tiles are the slowest to build",
+            "title": "Min Zoom"
+          }
+        },
+        "title": "TileSettings",
         "type": "object"
       },
       "TilesBuildOut": {
@@ -10308,7 +10392,7 @@
         ]
       },
       "patch": {
-        "description": "Change a dataset's description (the record only: the table is untouched).",
+        "description": "Change a dataset's description, or a layer's tile settings (the record only:\nthe table and its tiles are untouched until the next build).",
         "operationId": "update_dataset",
         "parameters": [
           {
