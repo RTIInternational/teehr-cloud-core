@@ -3,8 +3,9 @@ bounds in four columns so Iceberg can skip files for a spatial filter.
 
 Writes take WKB (Arrow, Parquet), WKT text, or GeoJSON geometry objects (JSON);
 every geometry is checked (parses, not empty, valid, coordinates in range) and every
-problem reported at once. Reads give WKB (Arrow; Parquet with GeoParquet metadata),
-GeoJSON geometry objects in JSON rows, or a GeoJSON FeatureCollection.
+problem reported at once, by teehr-core's ``prepare_layer``. Reads give WKB (Arrow;
+Parquet with GeoParquet metadata), GeoJSON geometry objects in JSON rows, or a GeoJSON
+FeatureCollection.
 """
 
 import json
@@ -13,11 +14,13 @@ import numpy as np
 import pyarrow as pa
 import shapely
 
+# The checks, bounds and hashes every layer writer applies are teehr-core's.
+from teehr_core.warehouse import prepare_layer  # noqa: F401
+
 from src.dataset_types import BBOX
 from src.tables import DataMismatch
 
 GEOJSON = "application/geo+json"
-EXAMPLES = 5
 
 # GeoParquet 1.1: no "crs" means OGC:CRS84 (EPSG:4326, longitude/latitude).
 GEOPARQUET = {
@@ -25,76 +28,6 @@ GEOPARQUET = {
     "primary_column": "geometry",
     "columns": {"geometry": {"encoding": "WKB", "geometry_types": []}},
 }
-
-
-def _keys(data: pa.Table, mask: np.ndarray) -> str:
-    if "location_key" not in data.column_names:
-        rows = np.flatnonzero(mask)[:EXAMPLES]
-        return "rows " + ", ".join(str(i + 1) for i in rows)
-    keys = np.asarray(data["location_key"].to_pylist(), dtype=object)[mask]
-    return ", ".join(str(k) for k in keys[:EXAMPLES])
-
-
-def _parse(column: pa.ChunkedArray) -> np.ndarray:
-    """Shapely geometries (None where a value doesn't parse or is null)."""
-    if pa.types.is_string(column.type) or pa.types.is_large_string(column.type):
-        values = np.asarray(column.to_pylist(), dtype=object)
-        return shapely.from_wkt(values, on_invalid="ignore")
-    if pa.types.is_binary(column.type) or pa.types.is_large_binary(column.type):
-        values = np.asarray(column.to_pylist(), dtype=object)
-        return shapely.from_wkb(values, on_invalid="ignore")
-    raise DataMismatch(
-        f"column 'geometry' must be WKB (binary) or WKT (text), not {column.type}"
-    )
-
-
-def prepare_layer(data: pa.Table) -> pa.Table:
-    """Check a layer's geometries and give it WKB geometry and bounds columns.
-    Raises DataMismatch with every problem found."""
-    if "geometry" not in data.column_names:
-        raise DataMismatch("missing required column 'geometry'")
-    column = data["geometry"]
-    nulls = np.asarray(column.is_null().to_pylist(), dtype=bool)
-    geoms = _parse(column)
-    unparsed = ~nulls & np.equal(geoms, None)
-    ok = ~np.equal(geoms, None)
-    empty = ok & shapely.is_empty(geoms)
-    ok &= ~empty
-    invalid = ok & ~shapely.is_valid(geoms)
-    bounds = shapely.bounds(geoms)  # NaN where there's no geometry
-    with np.errstate(invalid="ignore"):
-        out_of_range = (
-            ok
-            & ~invalid
-            & (
-                (bounds[:, 0] < -180)
-                | (bounds[:, 2] > 180)
-                | (bounds[:, 1] < -90)
-                | (bounds[:, 3] > 90)
-            )
-        )
-    problems = []
-    for mask, what in (
-        (nulls, "have no geometry"),
-        (unparsed, "have geometry that isn't valid WKB/WKT/GeoJSON"),
-        (empty, "have an empty geometry"),
-        (invalid, "have an invalid geometry (e.g. a self-intersecting polygon)"),
-        (
-            out_of_range,
-            "have coordinates outside longitude -180..180 / latitude -90..90 "
-            "(projected coordinates? geometry must be EPSG:4326)",
-        ),
-    ):
-        if mask.any():
-            problems.append(f"{int(mask.sum())} rows {what}: {_keys(data, mask)}")
-    if problems:
-        raise DataMismatch("; ".join(problems))
-    wkb = pa.array(shapely.to_wkb(geoms, output_dimension=2).tolist(), pa.binary())
-    out = data.drop_columns([c for c in (*BBOX, "geometry") if c in data.column_names])
-    out = out.append_column("geometry", wkb)
-    for i, name in enumerate(BBOX):
-        out = out.append_column(name, pa.array(bounds[:, i], pa.float64()))
-    return out
 
 
 def json_geometry(rows: list[dict]) -> tuple[list[dict], list]:

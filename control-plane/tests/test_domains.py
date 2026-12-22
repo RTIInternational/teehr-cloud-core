@@ -31,7 +31,10 @@ def test_public_rows_are_seeded(client):
         "hour_ending",
         "day_starting",
         "day_ending",
+        "three_hours_ending",
+        "six_hours_ending",
     }
+    assert periods["six_hours_ending"]["length"] == "PT6H"
     assert periods["hour_ending"] | {"description": None} == {
         "name": "hour_ending",
         "form": "duration",
@@ -47,6 +50,9 @@ def test_public_rows_are_seeded(client):
         v["name"]: v for v in client.get("/v1/domains/variables", headers=ALICE).json()
     }
     assert variables["streamflow"]["canonical_unit"] == "m3/s"
+    assert variables["precipitation_rate"]["canonical_unit"] == "mm/s"
+    assert units["mm/s"]["to_si"] == pytest.approx(0.001)
+    assert units["mm/s"]["aliases"] == ["mm s-1", "mm s^-1"]
 
 
 def test_public_rows_are_added_by_platform_admins_only(client):

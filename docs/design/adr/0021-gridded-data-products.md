@@ -96,5 +96,6 @@ serves TEEHR first and the community second, and never writes to the warehouse.*
   catalog, AORC and dynamical.org openers, fved's snow sources) and the TEEHR vocabulary moved
   into the package; zonal statistics take a runner, outputs and a weights store. Hub and fved
   stay on teehr-icechunk's `legacy` branch until v1 gridded replaces their legacy flows.
-- Open: whether core's provider imports the package's reader; a formal spec repo with
-  conformance cases if a second implementation appears.
+- 2026-12-17 (teehr-hub#707): xpublish-api and `icechunk_access` read repos with the package's
+  reader (`teehr_icechunk.read`), so the contract's names live only in the package.
+- Open: a formal spec repo with conformance cases if a second implementation appears.

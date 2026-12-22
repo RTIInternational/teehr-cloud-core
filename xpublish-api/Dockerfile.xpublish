@@ -22,7 +22,7 @@ COPY src/ ./src/
 RUN pip install --no-cache-dir .
 
 # Fail the build if a runtime library a wheel needs is missing.
-RUN python -c "import rasterio, rioxarray, icechunk, xpublish_edr, xpublish_tiles, src.auth"
+RUN python -c "import rasterio, rioxarray, icechunk, teehr_icechunk.read, xpublish_edr, xpublish_tiles, src.auth"
 
 EXPOSE 8000
 
