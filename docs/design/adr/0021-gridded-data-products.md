@@ -107,4 +107,8 @@ serves TEEHR first and the community second, and never writes to the warehouse.*
   control-plane runs, not Prefect flows (an exception to ADR-0019, noted there). The job is the
   runner: it fans out over segments (ADR-0017) and writes through teehr-core
   (`TimeseriesOutputs`, `WeightsDatasets`). Prefect flows submit the platform's runs.
+- 2026-12-22 (teehr-cloud-core#363): a timeseries of mean areal values records its source (repo,
+  variable, grid) on its first run, and later runs must match: one dataset holds one source.
+  A forecast's lead windows follow the dataset's period (`absolute` stores them; a `duration`
+  ending at value_time needs every lead to cover its length).
 - Open: a formal spec repo with conformance cases if a second implementation appears.

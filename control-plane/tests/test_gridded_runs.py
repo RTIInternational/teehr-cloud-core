@@ -222,6 +222,27 @@ def test_mean_areal_run_uses_its_layers_weights(client, tables, gridded):  # noq
         report(job, "hawaii_grid_basins_weights", "overwrite", None, 3, tables.snapshot)
 
 
+def test_a_mean_areal_dataset_keeps_its_first_source(client, tables, gridded):  # noqa: F811
+    layer(client, name="basins")
+    timeseries(client, "basin_rain", location_layer="basins")
+    weights_dataset(client)
+    dataset = "/v1/projects/flood/datasets/basin_rain"
+    assert client.get(dataset, headers=ALICE).json()["mean_areal"] is None
+    assert start(client, **MEAN_AREAL).status_code == 202
+    source = {"repo": REPO, "variable": "RAINRATE", "grid_name": "hawaii_grid"}
+    assert client.get(dataset, headers=ALICE).json()["mean_areal"] == source
+    assert start(client, **MEAN_AREAL).status_code == 202
+
+    # Another repo on the same grid, or another variable, needs another dataset.
+    assert register_repo(
+        client, name="nwm31_forcing_short_range_hawaii"
+    ).status_code == (201)
+    for other in ({"repo": "nwm31_forcing_short_range_hawaii"}, {"variable": "T2D"}):
+        resp = start(client, **{**MEAN_AREAL, **other})
+        assert resp.status_code == 422 and "holds RAINRATE of" in resp.text
+    assert client.get(dataset, headers=ALICE).json()["mean_areal"] == source
+
+
 def test_mean_areal_needs_a_timeseries_on_a_layer(client, tables, gridded):  # noqa: F811
     layer(client, name="basins")
     weights_dataset(client)

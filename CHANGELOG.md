@@ -10,6 +10,10 @@
   window (`start`, `end`), into a timeseries dataset whose location layer is that layer. One commit replaces the
   window's steps, so a rerun replaces rather than duplicates. It refuses weights built from polygons the layer has
   since changed, and converts the variable's unit (its `units` attribute, or `unit`) to the dataset's.
+  A dataset's first mean areal run records its source (repo, variable, grid), shown as the dataset's `mean_areal`;
+  runs from another source are refused (422), so one dataset never mixes sources. A forecast's windows follow the
+  dataset's period: an `absolute` period stores them, a `duration` one ending at value_time needs every lead to
+  cover its length.
 - `/runs` covers every kind: get, logs and cancel work for any run, and `GET /runs` takes `kind` (repeatable;
   default `evaluation`, so it lists what it did before). A run shows its `kind`, and a gridded run its `task`.
 - A mean areal run of several segments fans out across pods like an evaluation run (ADR-0017): the shard queue now

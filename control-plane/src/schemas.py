@@ -548,6 +548,15 @@ class WeightsOut(BaseModel):
     weights_method: str = Field(description="How the weights are computed")
 
 
+class MeanArealOut(BaseModel):
+    """Where a timeseries of mean areal values comes from (ADR-0021): recorded by its
+    first mean areal run; later runs must match it."""
+
+    repo: str = Field(description="The registered repo its values are averaged from")
+    variable: str = Field(description="The repo variable averaged")
+    grid_name: str = Field(description="The repo's grid")
+
+
 class DatasetUpdate(StrictInput):
     description: str | None = Field(default=None, max_length=2000)
 
@@ -582,6 +591,10 @@ class DatasetOut(BaseModel):
     weights: WeightsOut | None = Field(
         default=None, description="For a weights dataset: its metadata"
     )
+    mean_areal: MeanArealOut | None = Field(
+        default=None,
+        description="For a timeseries of mean areal values: the source its runs average",
+    )
     table: str = Field(
         validation_alias="table_identifier",
         description="The Iceberg table: <project namespace>.<dataset name>",
@@ -605,6 +618,8 @@ class DatasetOut(BaseModel):
         }  # fmt: skip
         if data.kind in ("timeseries", "layer", "crosswalk", "inventory", "weights"):
             out[data.kind] = data.properties or {}
+            if data.kind == "timeseries":
+                out["mean_areal"] = (data.properties or {}).get("mean_areal")
         elif data.kind in ("climatology", "percentiles", "naive_scale"):
             out["derived"] = data.properties or {}
         return out

@@ -189,6 +189,19 @@ def start(
     return run
 
 
+def _hold_source(target: Dataset, source: dict) -> None:
+    """Record a timeseries' source on its first mean areal run, saved with the run;
+    another source needs another dataset."""
+    held = (target.properties or {}).get("mean_areal")
+    if held is None:
+        target.properties = {**(target.properties or {}), "mean_areal": source}
+    elif held != source:
+        raise _unprocessable(
+            f"'{target.name}' holds {held['variable']} of {held['repo']} on grid "
+            f"{held['grid_name']}: write another source into another dataset"
+        )
+
+
 def _unprocessable(detail: str) -> APIError:
     return APIError(status.HTTP_422_UNPROCESSABLE_CONTENT, detail)
 
@@ -241,7 +254,8 @@ def _mean_areal_task(
     session: Session, project: Project, body: MeanArealRunCreate
 ) -> dict:
     """The task: the repo, the dataset, its layer and the layer's weights on the
-    repo's grid the run may use (this project's, then the layer's own project's)."""
+    repo's grid the run may use (this project's, then the layer's own project's). The
+    dataset's first run records its source (``_hold_source``)."""
     repo_ref, repo, grid_name = _repo(session, project, body)
     if repo.first_step is None or not (
         body.start <= utc(repo.last_step) and body.end >= utc(repo.first_step)
@@ -284,6 +298,8 @@ def _mean_areal_task(
         raise _unprocessable(
             f"'{ref}' has no weights on grid {grid_name}: build them with a weights run"
         )
+    _hold_source(target, {"repo": repo_ref["ref"], "variable": body.variable,
+                          "grid_name": grid_name})  # fmt: skip
     return body.model_dump(mode="json", exclude={"kind"}) | {
         "repo": repo_ref,
         "grid_name": grid_name,

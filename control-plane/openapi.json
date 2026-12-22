@@ -1722,6 +1722,17 @@
             ],
             "description": "For a layer: its metadata"
           },
+          "mean_areal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeanArealOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a timeseries of mean areal values: the source its runs average"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -3441,6 +3452,33 @@
           "projects"
         ],
         "title": "MeOut",
+        "type": "object"
+      },
+      "MeanArealOut": {
+        "description": "Where a timeseries of mean areal values comes from (ADR-0021): recorded by its\nfirst mean areal run; later runs must match it.",
+        "properties": {
+          "grid_name": {
+            "description": "The repo's grid",
+            "title": "Grid Name",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The registered repo its values are averaged from",
+            "title": "Repo",
+            "type": "string"
+          },
+          "variable": {
+            "description": "The repo variable averaged",
+            "title": "Variable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "variable",
+          "grid_name"
+        ],
+        "title": "MeanArealOut",
         "type": "object"
       },
       "MeanArealRunCreate": {
