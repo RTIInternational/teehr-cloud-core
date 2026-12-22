@@ -268,6 +268,24 @@ def test_mean_areal_helpers():
     )
 
 
+def test_forecast_windows_follow_the_datasets_period():
+    hourly = {1: 1, 2: 1, 3: 1}
+    hour_ending = {"name": "hour_ending", "form": "duration", "length": "PT1H",
+                   "value_time_at": "end"}  # fmt: skip
+    absolute = {"name": "window", "form": "absolute", "length": None,
+                "value_time_at": None}  # fmt: skip
+    stored = mean_areal_job._stored_windows
+    assert stored(hourly, hour_ending, "rain") is None
+    assert stored(None, hour_ending, "rain") is None
+    assert stored(hourly, absolute, "rain") == hourly
+    with pytest.raises(LoadFailed, match=r"cover \[3, 6\] h windows"):
+        stored({3: 3, 6: 6}, hour_ending, "rain")
+    with pytest.raises(LoadFailed, match="cover"):
+        stored(hourly, {**hour_ending, "value_time_at": "start"}, "rain")
+    with pytest.raises(LoadFailed, match="absolute"):
+        stored(None, absolute, "rain")
+
+
 def test_caller_catalog_pickles_without_its_client():
     from src.jobs.reads import CallerCatalog, CatalogAccess
 

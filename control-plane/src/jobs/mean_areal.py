@@ -6,7 +6,8 @@ since they were built), has teehr-icechunk average the grid variable over each p
 for every written step in the run's window, and writes the means with teehr-core's
 ``TimeseriesOutputs`` into a timeseries dataset keyed by the layer: one commit that
 replaces the window's steps, so a rerun replaces rather than duplicates. Values are
-converted from the variable's unit to the dataset's.
+converted from the variable's unit to the dataset's, and a forecast's windows checked
+against the dataset's period (``_stored_windows``).
 
 A run of several segments fans out (ADR-0017): pod 0 pins the repo, weights and layer
 snapshots in the job's plan and queues one shard per segment; every pod, pod 0
@@ -20,13 +21,19 @@ import logging
 import shutil
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pandas as pd
 import pyarrow as pa
 
-from src.jobs.grant import GrantClient, LoadFailed, check_units, describe_dataset
+from src.jobs.grant import (
+    GrantClient,
+    LoadFailed,
+    check_units,
+    describe_dataset,
+    response_problem,
+)
 from src.jobs.reads import CallerCatalog, CatalogAccess
 from src.jobs.repos import open_repo
 from src.jobs.shard_queue import ShardQueue, wait_for_plan
@@ -161,6 +168,9 @@ def _prepare(client: GrantClient, task: dict, plan: dict | None = None) -> Prepa
         scale=plan["scale"], offset=plan["offset"],
         min_coverage=spec["min_coverage"], task_memory_gb=TASK_MEMORY_GB,
     )  # fmt: skip
+    if work is not None:
+        windows = _stored_windows(work.lead_windows, plan["period"], spec["dataset"])
+        work = replace(work, lead_windows=windows)
     return Prepared(work, plan, staging, len(staged.location_keys))
 
 
@@ -169,7 +179,8 @@ def _plan(
     grid_name: str, units: str | None,
 ) -> dict:  # fmt: skip
     """What every pod needs beyond the task: the pinned snapshots, the weights on the
-    repo's grid and the unit conversion (``value * scale + offset``)."""
+    repo's grid, the unit conversion (``value * scale + offset``) and the dataset's
+    period."""
     spec, project = task["mean_areal"], task["project"]
     weights = _on_grid(spec["weights"], grid_name, spec["layer"]["ref"])
     ts = describe_dataset(client, project, spec["dataset"])["timeseries"]
@@ -181,7 +192,47 @@ def _plan(
     return {"repo_snapshot": repo_snapshot, "grid_name": grid_name, "weights": weights,
             "weights_snapshot": weights_snapshot, "layer_snapshot": layer_snapshot,
             "unit": source.symbol, "scale": source.to_si / target.to_si,
-            "offset": (source.offset - target.offset) / target.to_si}  # fmt: skip
+            "offset": (source.offset - target.offset) / target.to_si,
+            "period": _period(client, project, ts["period"])}  # fmt: skip
+
+
+def _period(client: GrantClient, project: str, name: str) -> dict:
+    """The dataset's period: a project's wins over a public one of the same name."""
+    resp = client.api("GET", "/domains/periods", params={"project": project})
+    if resp.status_code != 200:
+        raise LoadFailed([f"periods: {response_problem(resp)}"])
+    periods = sorted(resp.json(), key=lambda p: p.get("project") is not None)
+    found = {p["name"]: p for p in periods}
+    if name not in found:
+        raise LoadFailed([f"unknown period '{name}'"])
+    return {k: found[name].get(k) for k in ("name", "form", "length", "value_time_at")}
+
+
+def _stored_windows(windows: dict | None, period: dict, dataset: str) -> dict | None:
+    """The forecast windows to write (hours each lead covers, ending at value_time),
+    or None. An ``absolute`` period stores each value's window (``period_start``,
+    ``period_end``); a ``duration`` period ending at value_time stores none, so every
+    lead must cover its length. Anything else is refused."""
+    from teehr_core.model.periods import parse_iso_duration
+
+    name, form = period["name"], period["form"]
+    if form == "absolute":
+        if windows is None:
+            raise LoadFailed([f"'{dataset}' has period '{name}' (absolute), but these "
+                              "values cover no windows"])  # fmt: skip
+        return windows
+    if windows is None:
+        return None
+    covered = sorted(set(windows.values()))
+    if form == "duration" and period["value_time_at"] == "end":
+        length = pd.Timedelta(parse_iso_duration(period["length"]))
+        if [pd.Timedelta(hours=h) for h in covered] == [length]:
+            return None
+    raise LoadFailed([
+        f"'{dataset}' has period '{name}', but its leads cover {covered} h windows "
+        "ending at value_time: use a duration period of that length ending at "
+        "value_time, or an absolute one"
+    ])  # fmt: skip
 
 
 def _weights(catalog: CallerCatalog, project: str, plan: dict) -> pa.Table:
