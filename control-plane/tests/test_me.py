@@ -63,3 +63,9 @@ def test_me_shows_the_personal_token_used(client, device):  # noqa: F811
 
 def test_me_needs_a_sign_in(client):
     assert client.get("/v1/me").status_code == 401
+
+
+def test_me_says_the_callers_realm_roles(client):
+    me = client.get("/v1/me", headers=auth("alice", roles=("mcp-user", "jupyter-user")))
+    assert me.status_code == 200
+    assert me.json()["roles"] == ["jupyter-user", "mcp-user"]

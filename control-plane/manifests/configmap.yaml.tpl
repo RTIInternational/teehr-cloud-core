@@ -17,7 +17,7 @@ data:
   DISTINCT_THREADS: "${var.controlPlane.distinctThreads || ''}"
   # teehr-control-plane-jobs: tokens a job acts as its caller with (token
   # exchange, ADR-0014) are issued to the exchange client.
-  KEYCLOAK_ALLOWED_AUDIENCES: "teehr-api,teehr-frontend,teehr-frontend-local-dev,jupyterhub,teehr-control-plane-docs,teehr-control-plane-jobs"
+  KEYCLOAK_ALLOWED_AUDIENCES: "teehr-api,teehr-frontend,teehr-frontend-local-dev,jupyterhub,teehr-control-plane-docs,teehr-control-plane-jobs,teehr-mcp"
   # Public client the /docs page signs in with.
   KEYCLOAK_DOCS_CLIENT_ID: "teehr-control-plane-docs"
   # Realm roles with full rights on every project (very few people), and roles that
