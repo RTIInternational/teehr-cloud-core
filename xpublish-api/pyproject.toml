@@ -19,7 +19,7 @@ dependencies = [
     "xpublish-edr~=0.11.1",
     "icechunk~=2.4.1",
     # The shared reader for gridded repos; an archive URL, as the image has no git
-    "teehr-icechunk @ https://github.com/RTIInternational/teehr-icechunk/archive/838d4f63f530a4c9ae55275cd706a478f1b0934d.zip",
+    "teehr-icechunk @ https://github.com/RTIInternational/teehr-icechunk/archive/1e4d18c3eb4165b16b0e1ae01a0d197d8c181577.zip",
     "xarray~=2026.9.0",
     "zarr~=3.4.0",
     "numpy>=1.26.0",
