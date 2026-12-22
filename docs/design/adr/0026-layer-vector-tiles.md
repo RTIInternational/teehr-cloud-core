@@ -133,3 +133,11 @@ them, and whether they're behind the table.
 - Phasing: (1) build job, storage, `PUT`/`GET` routes and metadata, with tests; (2) the ingest job
   builds after a layer upload; (3) web app map panel uses tiles; (4) CLI; (5) a scheduled flow
   keeps system projects' layers' tiles current.
+- 2026-12-22: a layer may have **tile settings** (`tile_settings`, set when it's registered or by
+  `PATCH`): `min_zoom`, `max_zoom`, up to 10 of its attributes carried in every feature besides
+  key and name, and `keep_all` (every feature at every zoom: none thinned, merged or dropped for
+  size, so tiles grow instead). Unset, tiles are built as above. They're for dense polygon layers
+  (the hydrofabric's 831,777 divides: at zooms 0–3 they'd be merged and slow to build) and click
+  to delineate (each divide's nested-set pair in its tiles, none dropped). Builds read them from
+  the layer, so every build of it (drain, upload, `PUT`) uses the same ones; after a change,
+  `PUT …/tiles?force=true` rebuilds now.

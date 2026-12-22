@@ -4,6 +4,7 @@ their lifecycle with the layer's table."""
 import datetime as dt
 
 import pyarrow as pa
+import pyogrio
 import pytest
 import shapely
 
@@ -62,7 +63,7 @@ def run_tiles_job(client, kube, store, monkeypatch) -> dict:
     """Run the latest tiles job as its pod would, with tippecanoe stood in for."""
     monkeypatch.setattr("src.jobs.reads.open_warehouse", lambda c, t: Warehouse())
 
-    def built(source, out, layer_name, kind):
+    def built(source, out, layer_name, kind, settings=None):
         assert source.stat().st_size > 0 and kind == "point"
         out.write_bytes(ARCHIVE)
 
@@ -163,6 +164,114 @@ def test_features_carry_their_key_and_name():
     assert out.column_names == ["location_key", "name", "geometry"]
 
 
+# --- tile settings ------------------------------------------------------------------
+
+SETTINGS = {"min_zoom": 5, "max_zoom": 12, "attributes": ["area_km2"], "keep_all": True}
+ATTRIBUTES = [
+    {"name": "area_km2", "type": "float64"},
+    {"name": "since", "type": "date"},
+]
+
+
+def test_a_layer_registered_with_tile_settings_builds_with_them(
+    client, tables, jobs, store, monkeypatch
+):  # noqa: F811
+    kube, _ = jobs
+    made = layer(client, attributes=ATTRIBUTES, tile_settings=SETTINGS)
+    assert made["layer"]["tile_settings"] == SETTINGS
+    tables.snapshot = SNAPSHOT
+    assert client.put(f"{DATASETS}/gauges/tiles", headers=ALICE_NOW).status_code == 202
+    monkeypatch.setattr("src.jobs.reads.open_warehouse", lambda c, t: Warehouse())
+    seen = {}
+
+    def built(source, out, layer_name, kind, settings=None):
+        seen["settings"] = settings
+        seen["columns"] = pyogrio.read_info(source)["fields"].tolist()
+        out.write_bytes(ARCHIVE)
+
+    monkeypatch.setattr(tiles_job, "tippecanoe", built)
+    job = GrantClient("http://testserver", grant_of(kube.created[-1]), http=client)
+    monkeypatch.setattr(job, "put_file", lambda url, path: None)
+    task = job.task()
+    assert task["tiles"]["layer"]["tile_settings"] == SETTINGS
+    tiles_job.build_tiles(job, task)
+    assert seen["settings"] == SETTINGS
+    assert seen["columns"] == ["location_key", "name", "area_km2"]
+
+
+@pytest.mark.parametrize(
+    "tile_settings, why",
+    [
+        ({"attributes": ["nope"]}, "aren't the layer's"),
+        ({"attributes": ["geometry"]}, "aren't the layer's"),
+        ({"min_zoom": 9, "max_zoom": 4}, "deeper than max_zoom"),
+        ({"min_zoom": 17}, "less than or equal to 16"),
+    ],
+)
+def test_tile_settings_are_checked(client, tables, tile_settings, why):  # noqa: F811
+    body = {"type": "layer", "name": "gauges", "attributes": ATTRIBUTES,
+            "tile_settings": tile_settings}  # fmt: skip
+    resp = client.post(DATASETS, json=body, headers=ALICE)
+    assert resp.status_code == 422 and why in resp.text, resp.text
+
+
+def test_a_layers_tile_settings_change(client, tables):  # noqa: F811
+    layer(client, attributes=ATTRIBUTES)
+    url = f"{DATASETS}/gauges"
+    assert client.get(url, headers=ALICE).json()["layer"]["tile_settings"] is None
+    changed = client.patch(url, json={"tile_settings": {"min_zoom": 4}}, headers=ALICE)
+    assert changed.status_code == 200, changed.text
+    shown = changed.json()["layer"]["tile_settings"]
+    assert shown == {"min_zoom": 4, "max_zoom": None, "attributes": [],
+                     "keep_all": False}  # fmt: skip
+    described = client.patch(url, json={"description": "Gauges"}, headers=ALICE)
+    assert described.json()["layer"]["tile_settings"]["min_zoom"] == 4  # kept
+    unknown = client.patch(
+        url, json={"tile_settings": {"attributes": ["nope"]}}, headers=ALICE
+    )
+    assert unknown.status_code == 422 and "aren't the layer's" in unknown.text
+    cleared = client.patch(url, json={"tile_settings": None}, headers=ALICE)
+    assert cleared.json()["layer"]["tile_settings"] is None
+
+
+def test_only_layers_have_tile_settings(client, tables):  # noqa: F811
+    timeseries(client, "obs")
+    resp = client.patch(
+        f"{DATASETS}/obs", json={"tile_settings": {"min_zoom": 4}}, headers=ALICE
+    )
+    assert resp.status_code == 422 and "only layers" in resp.json()["detail"]
+
+
+def test_tippecanoe_options():
+    def flags(kind, settings=None):
+        return set(tiles_job.options(kind, settings))
+
+    guessed = {"-zg", "--extend-zooms-if-still-dropping"}
+    assert flags("point") == guessed | {
+        "--smallest-maximum-zoom-guess=12",
+        "-r1",
+        "--drop-densest-as-needed",
+    }
+    assert flags("line") == guessed | {
+        "--smallest-maximum-zoom-guess=10",
+        "--drop-densest-as-needed",
+    }
+    assert flags("polygon") == guessed | {
+        "--smallest-maximum-zoom-guess=8", "--detect-shared-borders",
+        "--coalesce-densest-as-needed"}  # fmt: skip
+    assert flags("polygon", {"min_zoom": 4}) == flags("polygon") | {"-Z4"}
+    capped = flags("polygon", {"max_zoom": 10})  # a set deepest zoom isn't extended
+    assert "-z10" in capped and not capped & guessed
+    kept = flags("polygon", {"min_zoom": 5, "keep_all": True})
+    assert "--no-tile-size-limit" in kept and "--no-tiny-polygon-reduction" in kept
+    assert "--coalesce-densest-as-needed" not in kept and "-Z5" in kept
+
+
+def test_features_carry_their_tile_attributes():
+    out = tiles_job.features(rows(), ["area_km2", "absent"])
+    assert out.column_names == ["location_key", "name", "area_km2", "geometry"]
+
+
 def test_geometry_kinds():
     def wkb(*shapes):
         return pa.array([shapely.to_wkb(s) for s in shapes], pa.binary())
@@ -194,7 +303,7 @@ def stand_ins(store, monkeypatch, fail=False):
     """The job's warehouse, tippecanoe and presigned PUT, as in run_tiles_job."""
     monkeypatch.setattr("src.jobs.reads.open_warehouse", lambda c, t: Warehouse())
 
-    def built(source, out, layer_name, kind):
+    def built(source, out, layer_name, kind, settings=None):
         if fail:
             raise LoadFailed(["tippecanoe failed: out of memory"])
         out.write_bytes(ARCHIVE)

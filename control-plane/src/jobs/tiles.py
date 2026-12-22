@@ -5,7 +5,8 @@ in EPSG:4326, as layers store it, with each one's key and name) to a FlatGeobuf 
 tippecanoe on it, which cuts the features into tiles per zoom, simplifying and thinning
 them where a tile would be too big. The archive goes to the presigned URL the control
 plane gave, so the job never holds bucket credentials. tippecanoe's options per
-geometry follow VeriRace's (``verirace.warehouse.tiles``).
+geometry follow VeriRace's (``verirace.warehouse.tiles``); a layer's tile settings change
+its zooms, add attributes or keep every feature.
 """
 
 import logging
@@ -33,19 +34,23 @@ TIPPECANOE = "tippecanoe"
 #: tile at every zoom they'd make the archive many times bigger (the USGS gages' 80
 #: attributes took it from a few MB to 59).
 ATTRIBUTES = ("location_key", "name")
-#: tippecanoe options by geometry: every point kept; lines and polygons thinned where a
-#: tile would be too big, densest first, adding zooms rather than dropping features;
-#: shared polygon borders simplified alike, so neighbours still meet. The deepest zoom
-#: is guessed from the features' spacing (``-zg``), with a floor: a few points close
-#: together would otherwise get a world tile, too coarse to place them.
-OPTIONS = {
-    "point": ["--smallest-maximum-zoom-guess=12", "-r1", "--drop-densest-as-needed",
-              "--extend-zooms-if-still-dropping"],
-    "line": ["--smallest-maximum-zoom-guess=10", "--drop-densest-as-needed",
-             "--extend-zooms-if-still-dropping"],
-    "polygon": ["--smallest-maximum-zoom-guess=8", "--detect-shared-borders",
-                "--coalesce-densest-as-needed", "--extend-zooms-if-still-dropping"],
-}  # fmt: skip
+#: The deepest zoom, unless a layer's tile settings name one, is guessed from the
+#: features' spacing (``-zg``), with a floor by geometry: a few points close together
+#: would otherwise get a world tile, too coarse to place them.
+DEEPEST_FLOOR = {"point": 12, "line": 10, "polygon": 8}
+#: Thinning by geometry: every point kept; lines and polygons thinned where a tile would
+#: be too big, densest first, adding zooms rather than dropping features (unless the
+#: deepest zoom is set).
+THINNING = {
+    "point": ["-r1", "--drop-densest-as-needed"],
+    "line": ["--drop-densest-as-needed"],
+    "polygon": ["--coalesce-densest-as-needed"],
+}
+EXTEND = "--extend-zooms-if-still-dropping"
+#: A layer that keeps every feature (``keep_all``): none dropped, thinned or merged, so
+#: tiles grow instead.
+KEEP_ALL = ["-r1", "--no-feature-limit", "--no-tile-size-limit",
+            "--no-tiny-polygon-reduction"]  # fmt: skip
 #: Shapely's type ids: points and multipoints, lines and multilines.
 _POINTS, _LINES = {0, 4}, {1, 2, 5}
 
@@ -62,20 +67,41 @@ def geometry_kind(geometry: pa.Array) -> str:
     return "polygon"
 
 
-def features(table: pa.Table) -> pa.Table:
+def features(table: pa.Table, extra: list[str] | None = None) -> pa.Table:
     """The layer's rows with geometry, as tippecanoe takes them: each feature's key and
-    name (:data:`ATTRIBUTES`) and its geometry."""
+    name (:data:`ATTRIBUTES`), the attributes its tile settings add, and its geometry."""
     table = table.filter(pc.is_valid(table["geometry"]))
-    kept = [c for c in ATTRIBUTES if c in table.column_names]
+    kept = [c for c in (*ATTRIBUTES, *(extra or [])) if c in table.column_names]
     return table.select([*kept, "geometry"])
 
 
-def tippecanoe(source: Path, out: Path, layer: str, kind: str) -> None:
+def options(kind: str, settings: dict | None = None) -> list[str]:
+    """tippecanoe's options for a layer of ``kind``, with its tile settings (ADR-0026):
+    the zooms, shared polygon borders simplified alike (so neighbours still meet), and
+    how features are thinned."""
+    settings = settings or {}
+    deepest, shallowest = settings.get("max_zoom"), settings.get("min_zoom")
+    zooms = (
+        [f"-z{deepest}"] if deepest is not None
+        else ["-zg", f"--smallest-maximum-zoom-guess={DEEPEST_FLOOR[kind]}"]
+    )  # fmt: skip
+    if shallowest is not None:
+        zooms.append(f"-Z{shallowest}")
+    borders = ["--detect-shared-borders"] if kind == "polygon" else []
+    if settings.get("keep_all"):
+        return [*zooms, *borders, *KEEP_ALL]
+    extend = [EXTEND] if deepest is None else []
+    return [*zooms, *borders, *THINNING[kind], *extend]
+
+
+def tippecanoe(
+    source: Path, out: Path, layer: str, kind: str, settings: dict | None = None
+) -> None:
     """Run tippecanoe on a FlatGeobuf file, writing a PMTiles archive."""
     if shutil.which(TIPPECANOE) is None:
         raise LoadFailed([f"'{TIPPECANOE}' isn't installed: it builds vector tiles"])
-    command = [TIPPECANOE, "--quiet", "--force", "-zg", "--layer", layer,
-               "--output", str(out), *OPTIONS[kind], str(source)]  # fmt: skip
+    command = [TIPPECANOE, "--quiet", "--force", "--layer", layer,
+               "--output", str(out), *options(kind, settings), str(source)]  # fmt: skip
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         raise LoadFailed([f"tippecanoe failed: {done.stderr.strip()[-2000:]}"])
@@ -93,7 +119,8 @@ def build_archive(
         snapshot = wh.snapshots.get(f"{layer['project']}.{layer['name']}")
     finally:
         wh.close()
-    rows = features(table)
+    settings = layer.get("tile_settings") or {}
+    rows = features(table, settings.get("attributes"))
     if rows.num_rows == 0:
         raise LoadFailed([f"'{layer['name']}' has no geometry to tile"])
     kind = geometry_kind(rows["geometry"])
@@ -105,7 +132,7 @@ def build_archive(
             rows, source, driver="FlatGeobuf", geometry_name="geometry",
             geometry_type="Unknown", crs="EPSG:4326",
         )  # fmt: skip
-        tippecanoe(source, out, layer["name"], kind)
+        tippecanoe(source, out, layer["name"], kind, settings)
         size = out.stat().st_size
         log.info("built %s's tiles: %.1f MB", layer["name"], size / 1e6)
         client.put_file(upload_url, out)

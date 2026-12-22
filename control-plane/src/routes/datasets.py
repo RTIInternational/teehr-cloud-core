@@ -50,6 +50,7 @@ from src.dataset_types import (
     CROSSWALK,
     INVENTORY,
     LAYER,
+    LAYER_COLUMNS,
     SERIES,
     TABLE,
     TIMESERIES,
@@ -715,13 +716,19 @@ def _create_layer_or_crosswalk(
         description=body.description,
         columns=columns,
         key_columns=key,
-        properties=metadata,
+        properties=metadata | _tile_settings(body),
         table_identifier=f"{project.name}.{body.name}",
         created_by=identity.subject,
     )
     _commit_new(session, dataset)
     session.refresh(dataset)
     return DatasetOut.model_validate(dataset)
+
+
+def _tile_settings(body: LayerCreate | CrosswalkCreate | DatasetUpdate) -> dict:
+    """A layer's tile settings, as its record keeps them (none: by geometry)."""
+    tile = getattr(body, "tile_settings", None)
+    return {} if tile is None else {"tile_settings": tile.model_dump()}
 
 
 def _create_derived(
@@ -929,10 +936,33 @@ def update_dataset(
     identity: IdentityDep,
     settings: SettingsDep,
 ) -> DatasetOut:
-    """Change a dataset's description (the record only: the table is untouched)."""
+    """Change a dataset's description, or a layer's tile settings (the record only:
+    the table and its tiles are untouched until the next build)."""
     project, _ = authorize(session, name, identity, settings, Role.WRITE)
     record = _dataset(session, project, dataset)
-    for field_name, value in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    if "tile_settings" in changes:
+        changes.pop("tile_settings")
+        if record.kind != LAYER:
+            raise _unprocessable(
+                f"'{record.name}' is a {record.kind}: only layers are tiled"
+            )
+        properties = {**(record.properties or {})}
+        properties.pop("tile_settings", None)
+        if body.tile_settings is not None:
+            try:
+                body.tile_settings.check_attributes(
+                    {
+                        c["name"]
+                        for c in record.columns or []
+                        if c["name"] not in LAYER_COLUMNS
+                    }  # fmt: skip
+                )
+            except ValueError as exc:
+                raise _unprocessable(str(exc)) from exc
+            properties |= _tile_settings(body)
+        record.properties = properties
+    for field_name, value in changes.items():
         setattr(record, field_name, value)
     session.commit()
     session.refresh(record)

@@ -58,7 +58,7 @@ from src.routes.projects import (
 )
 from src.schemas import TilesBuildOut
 from src.staging import StagedMissing, Staging, get_tiles
-from src.tiles import _builds, finish_build, latest_built, object_key
+from src.tiles import _builds, finish_build, job_layer, latest_built, object_key
 
 router = APIRouter(prefix="/v1/projects/{name}/datasets", tags=["datasets"])
 
@@ -307,8 +307,7 @@ class TilesBuilds(JobRecord):
         return {
             "tiles": {
                 "id": str(build.id),
-                "layer": {"project": project.name, "name": layer.name,
-                          "columns": layer.columns or []},
+                "layer": job_layer(project, layer),
                 # Long enough for a big layer's build.
                 "upload_url": ctx.tiles.internal_upload_url(build.object_key, 6 * 3600),
             }
