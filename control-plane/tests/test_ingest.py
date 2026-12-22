@@ -247,7 +247,8 @@ def test_no_token_exchange_no_job(client, staging, jobs):
     kube, delegation = jobs
     delegation.fail = True
     upload_id = inspected(client, staging)
-    assert ingest(client, upload_id).status_code == 502
+    resp = ingest(client, upload_id)
+    assert resp.status_code == 502 and "teehr auth login" in resp.json()["detail"]
     assert kube.created == []
     assert (
         client.get(f"{UPLOADS}/{upload_id}", headers=ALICE).json()["status"]
