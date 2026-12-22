@@ -17,10 +17,10 @@ import time
 from pathlib import Path
 
 import httpx
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyogrio
-import shapely
 
 from src.jobs import reads
 from src.jobs.grant import GrantClient, LoadFailed
@@ -51,15 +51,26 @@ EXTEND = "--extend-zooms-if-still-dropping"
 #: tiles grow instead.
 KEEP_ALL = ["-r1", "--no-feature-limit", "--no-tile-size-limit",
             "--no-tiny-polygon-reduction"]  # fmt: skip
-#: Shapely's type ids: points and multipoints, lines and multilines.
-_POINTS, _LINES = {0, 4}, {1, 2, 5}
+#: WKB geometry types (ISO and EWKB, without Z/M): points and multipoints, lines and
+#: multilines.
+_POINTS, _LINES = {1, 4}, {2, 5}
 
 
-def geometry_kind(geometry: pa.Array) -> str:
-    """``point``, ``line`` or ``polygon``: the layer's shapes (mixed: the widest)."""
-    types = set(
-        shapely.get_type_id(shapely.from_wkb(geometry.to_numpy(False))).tolist()
+def geometry_kind(geometry: pa.Array | pa.ChunkedArray) -> str:
+    """``point``, ``line`` or ``polygon``: the layer's shapes (mixed: the widest), from
+    each geometry's WKB header. Making shapes of them all took more memory than the
+    table (rfc_zones: 0.95 GiB for 341 MiB of WKB), and that memory isn't given back."""
+    if isinstance(geometry, pa.ChunkedArray):
+        geometry = geometry.combine_chunks()
+    head = pc.cast(pc.binary_slice(geometry, 0, 5), pa.binary(5))  # order, type
+    raw = np.frombuffer(head.buffers()[1], np.uint8)
+    raw = raw[head.offset * 5 : (head.offset + len(head)) * 5].reshape(-1, 5)
+    code = raw[:, 1:].astype(np.uint32) << np.array([0, 8, 16, 24], np.uint32)
+    little = code.sum(axis=1, dtype=np.uint32)
+    big = (raw[:, 1:].astype(np.uint32) << np.array([24, 16, 8, 0], np.uint32)).sum(
+        axis=1, dtype=np.uint32
     )
+    types = set((np.where(raw[:, 0] == 1, little, big) & 0x0FFFFFFF) % 1000)
     if types <= _POINTS:
         return "point"
     if types <= _POINTS | _LINES:
@@ -70,7 +81,8 @@ def geometry_kind(geometry: pa.Array) -> str:
 def features(table: pa.Table, extra: list[str] | None = None) -> pa.Table:
     """The layer's rows with geometry, as tippecanoe takes them: each feature's key and
     name (:data:`ATTRIBUTES`), the attributes its tile settings add, and its geometry."""
-    table = table.filter(pc.is_valid(table["geometry"]))
+    if table["geometry"].null_count:  # filtering copies the table
+        table = table.filter(pc.is_valid(table["geometry"]))
     kept = [c for c in (*ATTRIBUTES, *(extra or [])) if c in table.column_names]
     return table.select([*kept, "geometry"])
 
@@ -123,22 +135,26 @@ def build_archive(
     rows = features(table, settings.get("attributes"))
     if rows.num_rows == 0:
         raise LoadFailed([f"'{layer['name']}' has no geometry to tile"])
-    kind = geometry_kind(rows["geometry"])
-    log.info("read %s: %d features (%s), snapshot %s", layer["name"], rows.num_rows,
-             kind, snapshot)  # fmt: skip
+    kind, count = geometry_kind(rows["geometry"]), rows.num_rows
+    log.info("read %s: %d features (%s), snapshot %s", layer["name"], count, kind,
+             snapshot)  # fmt: skip
     with tempfile.TemporaryDirectory(prefix="teehr-tiles-") as tmp:
         source, out = Path(tmp) / "layer.fgb", Path(tmp) / "layer.pmtiles"
         pyogrio.write_arrow(
             rows, source, driver="FlatGeobuf", geometry_name="geometry",
             geometry_type="Unknown", crs="EPSG:4326",
         )  # fmt: skip
+        # tippecanoe needs the pod's memory (2.2 GiB for rfc_zones): the file has the
+        # rows now, so the table goes.
+        del table, rows
+        pa.default_memory_pool().release_unused()
         tippecanoe(source, out, layer["name"], kind, settings)
         size = out.stat().st_size
         log.info("built %s's tiles: %.1f MB", layer["name"], size / 1e6)
         client.put_file(upload_url, out)
     seconds = round(time.perf_counter() - started, 1)
     log.info("uploaded %s's tiles (%.1fs)", layer["name"], seconds)
-    return {"snapshot_id": snapshot, "features": rows.num_rows, "bytes": size,
+    return {"snapshot_id": snapshot, "features": count, "bytes": size,
             "kind": kind, "seconds": seconds}  # fmt: skip
 
 

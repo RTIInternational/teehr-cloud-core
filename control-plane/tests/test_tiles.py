@@ -2,19 +2,23 @@
 their lifecycle with the layer's table."""
 
 import datetime as dt
+import uuid
 
 import pyarrow as pa
 import pyogrio
 import pytest
 import shapely
+from sqlalchemy import select
 
+from src.jobs import end
 from src.jobs import tiles as tiles_job
 from src.jobs.grant import GrantClient, LoadFailed
 from src.main import app
+from src.models import Job, JobStatus, LayerTiles
 from src.staging import get_tiles
 from tests.test_datasets import ALICE
 from tests.test_datasets import tables as tables  # noqa: F401  (fixture)
-from tests.test_ingest import ALICE_NOW, grant_of
+from tests.test_ingest import ALICE_NOW, db, grant_of
 from tests.test_ingest import jobs as jobs  # noqa: F401  (fixture)
 from tests.test_layers import layer, timeseries
 from tests.test_uploads import FakeStaging
@@ -140,6 +144,26 @@ def test_build_serve_and_rebuild(client, tables, jobs, store, monkeypatch):  # n
 
     assert client.delete(f"{DATASETS}/gauges", headers=ALICE).status_code == 204
     assert store.objects == {}
+
+
+def test_a_build_whose_job_ended_doesnt_block_the_next(client, tables, jobs, store):  # noqa: F811
+    """A drain's or load's pod can die mid-build, and its job end, with the build
+    still `running`: the next PUT fails it and starts another."""
+    kube, _ = jobs
+    layer(client)
+    tables.snapshot = SNAPSHOT
+    url = f"{DATASETS}/gauges/tiles"
+    stuck = client.put(url, headers=ALICE_NOW).json()
+    with db() as s:
+        job = s.scalar(select(Job).where(Job.kind == "tiles"))
+        end(job, JobStatus.FAILED, "The job stopped: OOMKilled")
+        s.commit()
+    again = client.put(url, headers=ALICE_NOW)
+    assert again.status_code == 202 and again.json()["id"] != stuck["id"]
+    assert len(kube.created) == 2
+    with db() as s:
+        old = s.get(LayerTiles, uuid.UUID(stuck["id"]))
+        assert (old.status, old.error) == ("failed", "The job stopped: OOMKilled")
 
 
 def test_only_layers_have_tiles(client, tables, jobs, store):  # noqa: F811

@@ -11,7 +11,7 @@ by byte range.
 
 import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import (
@@ -83,12 +83,18 @@ def _layer(session: Session, project: Project, name: str) -> Dataset:
 
 
 def _sync(session: Session, kube: Kube | None, build: LayerTiles) -> None:
-    """Fail a build whose job died without reporting."""
+    """Fail a build whose job ended without finishing it: its pod died, or the drain
+    or load building it did (their job can end, or be failed, before the build is)."""
     job = session.get(Job, build.job_id) if build.job_id else None
-    if job is not None and reconcile(kube, job):
-        build.status, build.error = job.status.value, job.error
-        build.finished_at = job.finished_at
-        session.commit()
+    if job is not None:
+        reconcile(kube, job)
+        if job.status.value in ACTIVE:
+            return
+    ended = job is not None and job.status != JobStatus.SUCCEEDED
+    build.status = job.status.value if ended else JobStatus.FAILED.value
+    build.error = (job.error if ended else None) or "Its job ended before the build did"
+    build.finished_at = (job.finished_at if job else None) or datetime.now(UTC)
+    session.commit()
 
 
 def _out(build: LayerTiles, snapshot: int | None) -> TilesBuildOut:
