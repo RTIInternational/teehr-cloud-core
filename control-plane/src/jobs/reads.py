@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import os
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ from teehr_core.warehouse import Changes, TableState, changes, table_state
 
 from src.duck import s3_secret
 from src.expressions import compile_filter
+from src.jobs.grant import GrantClient, LoadFailed
 from src.tables import DataMismatch
 
 __all__ = ["COUNTERS", "CatalogAccess", "Read", "Warehouse", "count_delta"]
@@ -113,6 +115,48 @@ class Read:
     keys: Sequence[str] | None = None
 
 
+def polaris_catalog(access: CatalogAccess, token: str) -> Catalog:
+    """The warehouse catalog as the token's holder, with storage credentials Polaris
+    vends for each table."""
+    props = {
+        "type": "rest",
+        "uri": access.uri,
+        "warehouse": access.warehouse,
+        "token": token,
+        "header.X-Polaris-Realm": access.realm,
+        "header.X-Iceberg-Access-Delegation": "vended-credentials",
+        "s3.region": access.region,
+    }
+    if access.endpoint:
+        props["s3.endpoint"] = access.endpoint
+    if access.path_style:
+        props["s3.path-style-access"] = "true"
+    return load_catalog("polaris", **props)
+
+
+class CallerCatalog:
+    """Makes the catalog as the job's caller, in any process: teehr-core's writers
+    take it where worker processes load tables themselves. Only plain attributes
+    are pickled; each process gets its own tokens."""
+
+    def __init__(self, access: CatalogAccess, base_url: str, grant: str):
+        self.access, self.base_url, self.grant = access, base_url, grant
+        self._client: GrantClient | None = None
+        self._catalog: Catalog | None = None
+        self._token = ""
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "_client": None, "_catalog": None, "_token": ""}
+
+    def __call__(self) -> Catalog:
+        if self._client is None:
+            self._client = GrantClient(self.base_url, self.grant)
+        token = self._client.token()
+        if self._catalog is None or token != self._token:
+            self._catalog, self._token = polaris_catalog(self.access, token), token
+        return self._catalog
+
+
 @dataclass
 class Warehouse:
     """Reads tables as the caller, each pinned to the snapshot it had when first read."""
@@ -151,21 +195,7 @@ class Warehouse:
     def catalog(self) -> Catalog:
         token = self.token()
         if self._catalog is None or token != self._catalog_token:
-            props = {
-                "type": "rest",
-                "uri": self.access.uri,
-                "warehouse": self.access.warehouse,
-                "token": token,
-                "header.X-Polaris-Realm": self.access.realm,
-                # Storage credentials scoped to each table, from Polaris.
-                "header.X-Iceberg-Access-Delegation": "vended-credentials",
-                "s3.region": self.access.region,
-            }
-            if self.access.endpoint:
-                props["s3.endpoint"] = self.access.endpoint
-            if self.access.path_style:
-                props["s3.path-style-access"] = "true"
-            self._catalog = load_catalog("polaris", **props)
+            self._catalog = polaris_catalog(self.access, token)
             self._catalog_token = token
         return self._catalog
 
@@ -427,3 +457,13 @@ class Warehouse:
 
     def close(self) -> None:
         self._con.close()
+
+
+def open_warehouse(client: GrantClient, task: dict) -> Warehouse:
+    """The warehouse, read as the job's caller (tests replace this)."""
+    if not task.get("catalog"):
+        raise LoadFailed(["the control plane didn't say where the warehouse is"])
+    threads = int(os.environ.get("JOB_THREADS") or 0) or None
+    return Warehouse(
+        CatalogAccess.from_task(task["catalog"]), client.token, threads=threads
+    )

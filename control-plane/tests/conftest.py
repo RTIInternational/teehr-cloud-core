@@ -34,7 +34,7 @@ def make_token(
     issuer: str = ISSUER,
     aud: str | None = "teehr-api",
     azp: str | None = None,
-    expires_in: int = 300,
+    expires_in: int = 3600,  # module-level tokens outlive a long suite run
     key=_KEY,
     username: str | None = None,
     email: str | None = None,

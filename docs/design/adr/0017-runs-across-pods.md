@@ -104,3 +104,7 @@ control plane creates, grants, the caller's identity) is unchanged.
   joins them in group order, runs the later stages and commits. Before, such a run read and
   computed everything in one pod, which the NWM Diagnostics specs (billions of forecast rows)
   can't fit. A run without state whose groups span series still runs in one pod.
+- **2026-12-18:** the queue belongs to the job, not the run (`job_shards`, the plan on `jobs`;
+  migration 0029), so any job kind can fan out the same way. Gridded mean areal runs use it: one
+  shard per segment, each written as its claim's attempt (teehr-core `TimeseriesOutputs`), and
+  pod 0 commits the attempts that finished them (teehr-hub #707).

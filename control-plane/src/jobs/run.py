@@ -39,7 +39,6 @@ import os
 import re
 import resource
 import sys
-import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -67,8 +66,10 @@ from teehr_core.spec.models import AttributeField, WithinField
 from src import refs
 from src.evaluations import SpecProblems, catalog_from
 from src.expressions import overwrite_expression
-from src.jobs.grant import GrantClient, LoadFailed, _problem
-from src.jobs.reads import CatalogAccess, Read, Warehouse, count_delta
+from src.jobs import reads
+from src.jobs.grant import GrantClient, LoadFailed, response_problem
+from src.jobs.reads import Read, Warehouse, count_delta
+from src.jobs.shard_queue import ShardQueue, wait_for_plan
 from src.jobs.writes import as_caller, open_tables, report
 from src.tables import DataMismatch, Tables, conform
 
@@ -151,16 +152,6 @@ def peak_memory_mb() -> float:
     """The pod's peak memory so far (this process's, in MB)."""
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return peak / 1e6 if sys.platform == "darwin" else peak / 1e3  # bytes / KiB
-
-
-def open_warehouse(client: GrantClient, task: dict) -> Warehouse:
-    """The warehouse, read as the caller (tests replace this)."""
-    if not task.get("catalog"):
-        raise LoadFailed(["the control plane didn't say where the warehouse is"])
-    threads = int(os.environ.get("JOB_THREADS") or 0) or None
-    return Warehouse(
-        CatalogAccess.from_task(task["catalog"]), client.token, threads=threads
-    )
 
 
 def _observed_keyed(spec: EvaluationSpec) -> set[str]:
@@ -551,7 +542,9 @@ def run_table(client: GrantClient, kind: str, columns: list[dict]) -> str:
             "POST", "run-table", json={"kind": kind, "columns": columns}
         )
     except httpx.HTTPStatusError as exc:
-        raise LoadFailed([f"the {kind} table: {_problem(exc.response)}"]) from None
+        raise LoadFailed(
+            [f"the {kind} table: {response_problem(exc.response)}"]
+        ) from None
     return resp.json()["dataset"]
 
 
@@ -733,7 +726,7 @@ class ShardOutputs:
             return self.client._grant("POST", "work", json=body).json()
         except httpx.HTTPStatusError as exc:
             raise LoadFailed(
-                [f"the run's work files: {_problem(exc.response)}"]
+                [f"the run's work files: {response_problem(exc.response)}"]
             ) from None
 
     def commit_pairs(self, overwrite_filter: str | None) -> dict | None:
@@ -1141,7 +1134,7 @@ def _evaluate(
     wh: Warehouse,
     outputs: ShardOutputs,
 ) -> dict:
-    run, project = task["run"], task["project"]
+    run, project = task["evaluation"], task["project"]
     manifest, spec = run["manifest"], run["spec"]
     parsed = load_spec(spec)
     stateful = keeps_state(parsed)
@@ -1256,7 +1249,7 @@ def _evaluate(
         "snapshots": dict(wh.snapshots),
         "shards": len(shards),
     }
-    queue = ShardQueue(client)
+    queue = _Shards(client)
     queue.put(plan, shards)
     work = ShardWork(client, tables, task, plan, wh, outputs, inputs, preloaded)
     queue.work(work)
@@ -1352,7 +1345,7 @@ class ShardWork:
         wh: Warehouse, outputs: ShardOutputs, inputs: Inputs | None = None,
         preloaded: dict[int, tuple] | None = None,
     ):  # fmt: skip
-        self.run = task["run"]
+        self.run = task["evaluation"]
         self.manifest, spec = self.run["manifest"], self.run["spec"]
         self.parsed = load_spec(spec)
         self.incremental = plan["mode"] == "incremental"
@@ -1416,138 +1409,33 @@ class ShardWork:
         return out
 
 
-#: Seconds between a shard's heartbeats, and between claims while other pods hold
-#: the last shards.
-HEARTBEAT_SECONDS = float(os.environ.get("SHARD_HEARTBEAT_SECONDS") or 30)
-POLL_SECONDS = 5.0
-
-
-class _Heartbeat:
-    """Tells the control plane a shard's attempt is alive, every few seconds, on a
-    thread; ``lost`` once it says another pod has the shard."""
-
-    def __init__(self, client: GrantClient, index: int, attempt: int):
-        self.client, self.index, self.attempt = client, index, attempt
-        self.lost = False
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._beat, daemon=True)
-
-    def _beat(self) -> None:
-        while not self._stop.wait(HEARTBEAT_SECONDS):
-            try:
-                self.client._grant("POST", f"shards/{self.index}/heartbeat",
-                                   json={"attempt": self.attempt})  # fmt: skip
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code == 409:
-                    self.lost = True
-                    return
-            except Exception:  # noqa: BLE001 - the next beat tries again
-                pass
-
-    def __enter__(self) -> "_Heartbeat":
-        self._thread.start()
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self._stop.set()
-        self._thread.join()
-
-
-class ShardQueue:
-    """The run's shard queue, through the job grant (the control plane keeps it)."""
-
-    def __init__(self, client: GrantClient, worker: str | None = None):
-        self.client = client
-        self.worker = worker or os.environ.get("HOSTNAME") or "pod-0"
-
-    def put(self, plan: dict, shards: list) -> None:
-        body = {"plan": plan, "shards": [list(s) if s is not None else None
-                                         for s in shards]}  # fmt: skip
-        self.client._grant("PUT", "shards", json=body)
-
-    def work(self, work: ShardWork) -> None:
-        """Claim and run shards until none are left (others may still be running)."""
-        while True:
-            got = self.client._grant(
-                "POST", "shards/claim", json={"worker": self.worker}
-            ).json()
-            shard = got["shard"]
-            if shard is None:
-                if got["settled"]:
-                    return
-                time.sleep(POLL_SECONDS)
-                continue
-            index, attempt = shard["index"], shard["attempt"]
-            beat = _Heartbeat(self.client, index, attempt)
-            try:
-                with beat:
-                    out = work(index, attempt, shard["keys"])
-            except _Full as exc:  # the run can't be incremental: pod 0 goes full
-                self._fail(index, attempt, f"{FULL_PREFIX}{exc}", retry=False)
-                continue
-            except Exception as exc:  # noqa: BLE001 - tried again, up to its limit
-                log.warning("shard %d (try %d) failed: %s", index, attempt, exc)
-                self._fail(index, attempt, _brief(exc), retry=True)
-                continue
-            if beat.lost or not self._done(index, attempt, out):
-                work.outputs.drop(out)  # another pod has the shard now
-
-    def _done(self, index: int, attempt: int, out: dict) -> bool:
-        try:
-            self.client._grant("POST", f"shards/{index}/done",
-                               json={"attempt": attempt, "outputs": out})  # fmt: skip
-            return True
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 409:
-                return False
-            raise
-
-    def _fail(self, index: int, attempt: int, error: str, retry: bool) -> None:
-        try:
-            self.client._grant("POST", f"shards/{index}/fail",
-                               json={"attempt": attempt, "error": error,
-                                     "retry": retry})  # fmt: skip
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 409:
-                raise
-
-    def outputs(self) -> list[dict]:
-        """What every shard wrote, in order (pod 0, once they're all settled)."""
-        summary = self.client._grant("GET", "shards").json()
-        if summary["failed"]:
-            first = summary["failed"][0]
-            error = first["error"] or "it failed"
-            if error.startswith(FULL_PREFIX):
-                raise _Full(error.removeprefix(FULL_PREFIX))
-            raise LoadFailed([f"shard {first['index']}: {error}"])
-        return [d["outputs"] or {} for d in summary["done"]]
-
-
 FULL_PREFIX = "needs a full run: "
 
 
-def _brief(exc: Exception) -> str:
-    if isinstance(exc, LoadFailed):
-        return "; ".join(exc.problems)[:10_000]
-    return f"{type(exc).__name__}: {exc}"[:10_000]
+class _Shards(ShardQueue):
+    """The run's shard queue: a shard that finds the run can't be incremental fails
+    for good, and pod 0 then runs in full."""
+
+    def failure(self, index: int, attempt: int, exc: Exception) -> tuple[str, bool]:
+        if isinstance(exc, _Full):
+            return f"{FULL_PREFIX}{exc}", False
+        return super().failure(index, attempt, exc)
+
+    def failed(self, index: int, error: str) -> Exception:
+        if error.startswith(FULL_PREFIX):
+            return _Full(error.removeprefix(FULL_PREFIX))
+        return super().failed(index, error)
 
 
 def work_shards(client: GrantClient, task: dict) -> None:
     """A run's other pods (ADR-0017): wait for pod 0's plan, then claim and run
     shards until the queue is settled. Pod 0 merges, commits and reports."""
-    while True:
-        try:
-            plan = client._grant("GET", "shards/plan").json()["plan"]
-            break
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 404:
-                raise
-            time.sleep(POLL_SECONDS)  # not planned yet
-    wh = open_warehouse(client, task)
+    plan = wait_for_plan(client)
+    wh = reads.open_warehouse(client, task)
     tables = open_tables(task)
-    outputs = ShardOutputs(client, tables, task["project"], task["run"])
+    outputs = ShardOutputs(client, tables, task["project"], task["evaluation"])
     try:
-        ShardQueue(client).work(ShardWork(client, tables, task, plan, wh, outputs))
+        _Shards(client).work(ShardWork(client, tables, task, plan, wh, outputs))
     finally:
         wh.close()
 
@@ -1556,10 +1444,13 @@ def run_evaluation(client: GrantClient, task: dict) -> dict:
     """Do a run's task; returns its result (raises LoadFailed with what went wrong).
 
     An incremental run that finds it can't be one after all runs in full."""
-    how = task["run"].get("incremental") or {"mode": "full", "why": "not decided"}
-    wh = open_warehouse(client, task)
+    how = task["evaluation"].get("incremental") or {
+        "mode": "full",
+        "why": "not decided",
+    }
+    wh = reads.open_warehouse(client, task)
     tables = open_tables(task)
-    project, run = task["project"], task["run"]
+    project, run = task["project"], task["evaluation"]
     outputs = ShardOutputs(client, tables, project, run)
     try:
         try:

@@ -5,9 +5,9 @@ import pytest
 
 from tests.test_datasets import ALICE, ROOT
 from tests.test_datasets import tables as tables  # noqa: F401  (fixture)
+from tests.test_runs_plan import datasets as datasets  # noqa: F401  (fixture)
 from tests.test_timeseries import ROWS, register, write, written_values
 from tests.test_units_on_reads import read
-from tests.test_runs_plan import datasets as datasets  # noqa: F401  (fixture)
 from tests.test_units_on_reads import stored as stored  # noqa: F401  (fixture)
 
 CFS = 0.028316846592

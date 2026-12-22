@@ -98,4 +98,17 @@ serves TEEHR first and the community second, and never writes to the warehouse.*
   stay on teehr-icechunk's `legacy` branch until v1 gridded replaces their legacy flows.
 - 2026-12-17 (teehr-hub#707): xpublish-api and `icechunk_access` read repos with the package's
   reader (`teehr_icechunk.read`), so the contract's names live only in the package.
+- 2026-12-21 (teehr-cloud-core#363): repos are registered in the control plane like datasets
+  (`/v1/projects/{name}/repos`): location, grid, variables and the steps written, from the
+  package's `repo_info`. Ingests report each commit, which keeps the entry current, and gridded
+  runs are checked against it; a job refuses a repo served from anywhere but its registered
+  location. xpublish-api still lists repos by prefix and vends credentials.
+- 2026-12-21 (teehr-cloud-core#363): mean areal values, and the weights they use, are
+  control-plane runs, not Prefect flows (an exception to ADR-0019, noted there). The job is the
+  runner: it fans out over segments (ADR-0017) and writes through teehr-core
+  (`TimeseriesOutputs`, `WeightsDatasets`). Prefect flows submit the platform's runs.
+- 2026-12-22 (teehr-cloud-core#363): a timeseries of mean areal values records its source (repo,
+  variable, grid) on its first run, and later runs must match: one dataset holds one source.
+  A forecast's lead windows follow the dataset's period (`absolute` stores them; a `duration`
+  ending at value_time needs every lead to cover its length).
 - Open: a formal spec repo with conformance cases if a second implementation appears.

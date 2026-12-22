@@ -218,7 +218,10 @@ def _own_scope(
     if table is None:
         return _scope(found)
     rows = reader.rows(
-        table, _layered(table, ("series_key",), True), f"series_key = {_str(key)}", limit=1
+        table,
+        _layered(table, ("series_key",), True),
+        f"series_key = {_str(key)}",
+        limit=1,
     )
     return _scope(found, _layer(table, rows, 0) if rows.num_rows else None)
 

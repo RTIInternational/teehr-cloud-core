@@ -214,6 +214,11 @@ through the API, which uses the same writer.**
   it; runs find months by comparing their inputs' states. (2) Derived kinds and
   builders; one flow (USGS percentiles); climatology and naive scale; staleness warnings. (3) The
   fetch package, the template flow and the migration guide; USGS observations first.
+- **2026-12-21, an exception (teehr-hub #707, teehr-cloud-core #363):** gridded weights and
+  mean areal values run as control-plane runs (job kinds `weights` and `mean_areal`), for
+  platform datasets as well as users'. Users' layers need the same runs, and ADR-0017's queue
+  gives fan-out and one commit per run. Prefect still starts the platform's: its flows submit
+  the runs as `teehr-platform-automation` and wait for them. Other producers follow this ADR.
 - Open: whether `datasets writes` should list producers' writes from snapshot summaries; whether
   builds run in shards from the start (USGS's whole record is ~2.4 B rows; VeriRace's
   climatology took ~26 min in one pod).

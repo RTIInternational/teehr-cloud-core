@@ -16,6 +16,16 @@ prefix. Design: `docs/design/adr/0001-warehouse-layout.md`, `docs/design/system-
 To remove it: delete the Garden actions in this directory, then
 `DROP SCHEMA control_plane CASCADE` on `app-pg`.
 
+## Modules (ADR-0028)
+
+One service, one API and one database, split into a **platform** (core and warehouse)
+and **modules** (evaluation, gridded, uploads) that register their routes, job kinds
+and run kinds in `src/registry.py`; `src/modules.py` lists them. The platform never
+names a module, and modules don't import each other: `lint-imports` checks this
+against the contracts in `pyproject.toml`, which also say which files belong where.
+`CONTROL_PLANE_MODULES` (e.g. `evaluation,uploads`; empty: all) picks the modules a
+deployment serves. ADR-0028 has the map and how to add a module.
+
 ## Provisioning
 
 Creating a project provisions, in Polaris: a namespace named after the project, and
@@ -321,9 +331,9 @@ to switch bundles, delete the datasets the new one declares differently first.
 ```bash
 cd control-plane
 python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
+.venv/bin/pip install -e '.[dev,gridded]'
 .venv/bin/pytest
-.venv/bin/ruff check . && .venv/bin/ruff format --check .
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/lint-imports
 garden deploy teehr-control-plane --sync
 ```
 

@@ -547,7 +547,9 @@ def test_values_by_key_match_within_each_series_own_layer(monkeypatch):
 
     def dataset(name, columns=(), **props):
         cols = [{"name": c} for c in columns]
-        return Resolved(project, SimpleNamespace(name=name, properties=props, columns=cols))
+        return Resolved(
+            project, SimpleNamespace(name=name, properties=props, columns=cols)
+        )
 
     layered = ("series_key", "location_layer")
     tables = {

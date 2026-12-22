@@ -99,3 +99,114 @@ def test_jobs_tokens_move_into_sessions_and_back(tmp_path):
     command.downgrade(cfg, "0017")
     with engine.connect() as conn:
         assert conn.execute(text("SELECT refresh_token FROM jobs")).scalar() == "sealed"
+
+
+def test_evaluation_jobs_are_renamed_and_back(tmp_path):
+    import uuid
+
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'cp.db'}"
+    cfg = alembic_config(url)
+    command.upgrade(cfg, "0029")
+    engine = make_engine(url)
+    project = uuid.uuid4().hex
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO projects (id, name, kind, status, created_by) "
+                "VALUES (:p, 'flood', 'TENANT', 'READY', 'alice')"
+            ),
+            {"p": project},
+        )
+        for kind in ("run", "upload"):
+            conn.execute(
+                text(
+                    "INSERT INTO jobs (id, kind, project_id, created_by, status, "
+                    "grant_hash, grant_expires_at) VALUES (:id, :kind, :p, 'alice', "
+                    "'SUCCEEDED', :h, '2030-01-01 00:00:00')"
+                ),
+                {"id": uuid.uuid4().hex, "kind": kind, "p": project, "h": kind},
+            )
+
+    def kinds():
+        with engine.connect() as conn:
+            return sorted(conn.execute(text("SELECT kind FROM jobs")).scalars())
+
+    command.upgrade(cfg, "0030")
+    assert kinds() == ["evaluation", "upload"]
+    command.downgrade(cfg, "0029")
+    assert kinds() == ["run", "upload"]
+
+
+def test_gridded_domains_skip_rows_an_admin_added(tmp_path):
+    import uuid
+
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'cp.db'}"
+    cfg = alembic_config(url)
+    command.upgrade(cfg, "0026")
+    engine = make_engine(url)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                'INSERT INTO units (id, symbol, dimension, to_si, "offset", '
+                "description, aliases, label) VALUES (:id, 'mm/s', 'length_rate', "
+                "0.001, 0, 'added by hand', '[]', 'mm/s')"
+            ),
+            {"id": uuid.uuid4().hex},
+        )
+    command.upgrade(cfg, "0027")
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT description FROM units WHERE symbol = 'mm/s'"))
+        assert rows.scalars().all() == ["added by hand"]
+        periods = conn.execute(
+            text("SELECT count(*) FROM periods WHERE name LIKE '%_hours_ending'")
+        )
+        assert periods.scalar() == 2
+
+
+def test_gridded_runs_name_their_repo_as_a_reference_and_back(tmp_path):
+    import json
+    import uuid
+
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'cp.db'}"
+    cfg = alembic_config(url)
+    command.upgrade(cfg, "0030")
+    engine = make_engine(url)
+    project = uuid.uuid4().hex
+    tasks = {"weights": {"repo": "nwm31", "layer": {"ref": "basins"}},
+             "evaluation": {"spec": {}}}  # fmt: skip
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO projects (id, name, kind, status, created_by) "
+                "VALUES (:p, 'flood', 'TENANT', 'READY', 'alice')"
+            ),
+            {"p": project},
+        )
+        for kind, task in tasks.items():
+            conn.execute(
+                text(
+                    "INSERT INTO runs (id, project_id, kind, status, task, created_by) "
+                    "VALUES (:id, :p, :kind, 'succeeded', :task, 'alice')"
+                ),
+                {"id": uuid.uuid4().hex, "p": project, "kind": kind,
+                 "task": json.dumps(task)},
+            )  # fmt: skip
+
+    def repos():
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT kind, task FROM runs ORDER BY kind"))
+            return {k: json.loads(t).get("repo") for k, t in rows}
+
+    command.upgrade(cfg, "0031")
+    assert repos() == {
+        "evaluation": None,
+        "weights": {"project": "public", "name": "nwm31", "ref": "public.nwm31"},
+    }
+    command.downgrade(cfg, "0030")
+    assert repos() == {"evaluation": None, "weights": "nwm31"}

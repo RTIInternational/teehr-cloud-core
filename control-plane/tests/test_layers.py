@@ -380,10 +380,14 @@ def test_register_weights(client, tables):  # noqa: F811
     assert layout.properties["teehr.layer"] == "basins"
     assert layout.properties["teehr.weights_method"] == "exactextract_coverage"
     assert layout.properties["teehr.geometry_hash_method"] == GEOMETRY_HASH_METHOD
-    rows = [{"location_key": "b1", "grid_row": 3, "grid_col": 4, "fraction_covered": 0.25}]
+    rows = [
+        {"location_key": "b1", "grid_row": 3, "grid_col": 4, "fraction_covered": 0.25}
+    ]
     # No key, so no upsert: rows are replaced whole, or some polygons' rows by filter.
     assert write(client, "basins_nwm", rows).status_code == 422
-    resp = write(client, "basins_nwm", rows, mode="overwrite", filter="location_key IN ('b1')")
+    resp = write(
+        client, "basins_nwm", rows, mode="overwrite", filter="location_key IN ('b1')"
+    )
     assert resp.status_code == 201, resp.text
 
 
@@ -396,11 +400,19 @@ def test_weights_must_name_a_layer(client, tables):  # noqa: F811
 
 def test_one_weights_dataset_per_layer_and_grid(client, tables):  # noqa: F811
     layer(client, name="basins")
-    weights = {"type": "weights", "weights_method": "exactextract_coverage", "layer": "basins", "grid_name": "nwm_conus"}
+    weights = {
+        "type": "weights",
+        "weights_method": "exactextract_coverage",
+        "layer": "basins",
+        "grid_name": "nwm_conus",
+    }
     assert create(client, {**weights, "name": "w1"}).status_code == 201
     resp = create(client, {**weights, "name": "w2"})
     assert resp.status_code == 409 and "'w1'" in resp.text
-    assert create(client, {**weights, "name": "w3", "grid_name": "aorc"}).status_code == 201
+    assert (
+        create(client, {**weights, "name": "w3", "grid_name": "aorc"}).status_code
+        == 201
+    )
 
 
 def test_find_weights_by_layer_and_grid(client, tables):  # noqa: F811
@@ -408,7 +420,16 @@ def test_find_weights_by_layer_and_grid(client, tables):  # noqa: F811
     layer(client, name="gages")
     for name, lyr, grid in (("b_nwm", "basins", "nwm_conus"), ("b_aorc", "basins", "aorc"),
                             ("g_nwm", "gages", "nwm_conus")):  # fmt: skip
-        create(client, {"type": "weights", "weights_method": "exactextract_coverage", "name": name, "layer": lyr, "grid_name": grid})
+        create(
+            client,
+            {
+                "type": "weights",
+                "weights_method": "exactextract_coverage",
+                "name": name,
+                "layer": lyr,
+                "grid_name": grid,
+            },
+        )
 
     def names(**params):
         resp = client.get(DATASETS, params=params, headers=ALICE)

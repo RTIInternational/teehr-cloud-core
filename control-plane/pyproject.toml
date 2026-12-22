@@ -31,14 +31,20 @@ dependencies = [
     # The shared data model, expression allow-list and spec engine (DuckDB: plans
     # and runs evaluations). Pinned to a commit until
     # teehr-core is released (an archive URL: the image has no git).
-    "teehr-core[engine,iceberg] @ https://github.com/RTIInternational/teehr-core/archive/e25f0e3b71db0cac30866e9bc130c2e3c80b17c2.zip",
+    "teehr-core[engine,iceberg] @ https://github.com/RTIInternational/teehr-core/archive/c8ba0b71b632640a05ea7bcd599e49561a967bc6.zip",
 ]
 
 [project.optional-dependencies]
+# Gridded runs (weights): teehr-icechunk reads Icechunk repos and builds coverage
+# weights. Only the gridded job image has it (Dockerfile's GRIDDED, garden.yaml).
+gridded = [
+    "teehr-icechunk[mean-areal] @ https://github.com/RTIInternational/teehr-icechunk/archive/1e4d18c3eb4165b16b0e1ae01a0d197d8c181577.zip",
+]
 dev = [
     "ruff>=0.1.0",
     "pytest>=7.0.0",
     "httpx>=0.26.0",
+    "import-linter>=2.0",
 ]
 
 # The image runs the code from /app/src (PYTHONPATH=/app), as api/ does; the
@@ -70,3 +76,79 @@ quote-style = "double"
 indent-style = "space"
 skip-magic-trailing-comma = false
 line-ending = "auto"
+
+# Module boundaries (ADR-0028): the platform imports no module, and modules don't
+# import each other. They meet in src.registry, filled by src.modules from
+# "module:function" paths. main.py (the composition root) and models.py (one schema)
+# are left out.
+[tool.importlinter]
+root_package = "src"
+
+[[tool.importlinter.contracts]]
+name = "The platform imports no module"
+type = "forbidden"
+source_modules = [
+    "src.access", "src.access_reconcile", "src.auth", "src.config", "src.dataset_types",
+    "src.db", "src.delegation", "src.domains", "src.drain", "src.duck", "src.errors",
+    "src.expressions", "src.formats", "src.geometry", "src.job_logs",
+    "src.jobs.__main__", "src.jobs.drain", "src.jobs.grant", "src.jobs.logship",
+    "src.jobs.reads", "src.jobs.shard_queue", "src.jobs.tiles", "src.jobs.writes",
+    "src.keycloak_admin", "src.kube", "src.modules", "src.notes", "src.paging",
+    "src.people", "src.personal_tokens", "src.places", "src.polaris",
+    "src.provisioning", "src.refs", "src.registry", "src.routes.datasets",
+    "src.routes.domains", "src.routes.job_grants", "src.routes.jobs", "src.routes.me",
+    "src.routes.projects", "src.routes.runs", "src.routes.tiles", "src.routes.tokens",
+    "src.schemas", "src.sessions", "src.shards", "src.staging", "src.tables",
+    "src.tiles", "src.unit_systems", "src.write_reports",
+]
+forbidden_modules = [
+    # evaluation
+    "src.evaluations", "src.incremental", "src.dashboards", "src.dashboard_spec",
+    "src.values", "src.jobs.run", "src.routes.evaluations",
+    "src.routes.evaluation_runs", "src.routes.dashboards",
+    # gridded
+    "src.routes.gridded_runs", "src.jobs.weights", "src.jobs.mean_areal",
+    "src.jobs.repos", "src.routes.repos",
+    # uploads
+    "src.uploads", "src.routes.uploads", "src.jobs.load", "src.geofiles",
+]
+
+[[tool.importlinter.contracts]]
+name = "Evaluation imports no other module"
+type = "forbidden"
+source_modules = [
+    "src.evaluations", "src.incremental", "src.dashboards", "src.dashboard_spec",
+    "src.values", "src.jobs.run", "src.routes.evaluations",
+    "src.routes.evaluation_runs", "src.routes.dashboards",
+]
+forbidden_modules = [
+    "src.routes.gridded_runs", "src.jobs.weights", "src.jobs.mean_areal",
+    "src.jobs.repos", "src.routes.repos", "src.uploads", "src.routes.uploads",
+    "src.jobs.load", "src.geofiles",
+]
+
+[[tool.importlinter.contracts]]
+name = "Gridded imports no other module"
+type = "forbidden"
+source_modules = [
+    "src.routes.gridded_runs", "src.jobs.weights", "src.jobs.mean_areal",
+    "src.jobs.repos", "src.routes.repos",
+]
+forbidden_modules = [
+    "src.evaluations", "src.incremental", "src.dashboards", "src.dashboard_spec",
+    "src.values", "src.jobs.run", "src.routes.evaluations",
+    "src.routes.evaluation_runs", "src.routes.dashboards", "src.uploads",
+    "src.routes.uploads", "src.jobs.load", "src.geofiles",
+]
+
+[[tool.importlinter.contracts]]
+name = "Uploads imports no other module"
+type = "forbidden"
+source_modules = ["src.uploads", "src.routes.uploads", "src.jobs.load", "src.geofiles"]
+forbidden_modules = [
+    "src.evaluations", "src.incremental", "src.dashboards", "src.dashboard_spec",
+    "src.values", "src.jobs.run", "src.routes.evaluations",
+    "src.routes.evaluation_runs", "src.routes.dashboards",
+    "src.routes.gridded_runs", "src.jobs.weights", "src.jobs.mean_areal",
+    "src.jobs.repos", "src.routes.repos",
+]

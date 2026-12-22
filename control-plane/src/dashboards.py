@@ -24,6 +24,7 @@ from src.dashboard_spec import (
     referenced_evaluations,
     stored_dashboard,
 )
+from src.evaluations import EVALUATION
 from src.models import (
     Dashboard,
     Dataset,
@@ -33,6 +34,12 @@ from src.models import (
     Project,
     Run,
 )
+
+
+def _evaluation_run(session: Session, run_id: uuid.UUID) -> Run | None:
+    """The evaluation run by that id (a dashboard shows no other kind)."""
+    run = session.get(Run, run_id)
+    return run if run is not None and run.kind == EVALUATION else None
 
 
 class BadReferences(ValueError):
@@ -103,7 +110,7 @@ def check_references(
         source = panel.source
         if not isinstance(source, EvaluationSource) or source.run is None:
             continue
-        run = session.get(Run, source.run)
+        run = _evaluation_run(session, source.run)
         evaluation = found.get(source.evaluation)
         version = (
             session.get(EvaluationVersion, run.evaluation_version_id)
@@ -257,7 +264,7 @@ def _results(
 ) -> _Results | None:
     """A run's results: columns from its results dataset's record, levels from the
     spec version it ran (no table is read). None if either can't be found."""
-    run = session.get(Run, run_id)
+    run = _evaluation_run(session, run_id)
     name = ((run.task or {}) if run else {}).get("results_dataset")
     dataset = (
         session.scalar(

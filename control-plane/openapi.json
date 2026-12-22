@@ -1722,6 +1722,17 @@
             ],
             "description": "For a layer: its metadata"
           },
+          "mean_areal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeanArealOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a timeseries of mean areal values: the source its runs average"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -3443,6 +3454,126 @@
         "title": "MeOut",
         "type": "object"
       },
+      "MeanArealOut": {
+        "description": "Where a timeseries of mean areal values comes from (ADR-0021): recorded by its\nfirst mean areal run; later runs must match it.",
+        "properties": {
+          "grid_name": {
+            "description": "The repo's grid",
+            "title": "Grid Name",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The registered repo its values are averaged from",
+            "title": "Repo",
+            "type": "string"
+          },
+          "variable": {
+            "description": "The repo variable averaged",
+            "title": "Variable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "variable",
+          "grid_name"
+        ],
+        "title": "MeanArealOut",
+        "type": "object"
+      },
+      "MeanArealRunCreate": {
+        "additionalProperties": false,
+        "description": "Average a repo variable over a layer's polygons, weighted by their coverage of\nits grid, for every written step in a window: into a timeseries dataset whose\nlocation layer is that layer, replacing the window's steps.",
+        "properties": {
+          "dataset": {
+            "description": "The timeseries dataset written, in this project; its location layer's weights on the repo's grid are used",
+            "pattern": "^[a-z][a-z0-9_]{0,59}$",
+            "title": "Dataset",
+            "type": "string"
+          },
+          "end": {
+            "description": "The window's last step, as start",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "grid_name": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,59}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The grid's name; default: the repo's own (refused if they differ)",
+            "title": "Grid Name"
+          },
+          "kind": {
+            "const": "mean_areal",
+            "title": "Kind",
+            "type": "string"
+          },
+          "min_coverage": {
+            "default": 0.9,
+            "description": "A polygon gets no value at a step where less of its weight has data",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Min Coverage",
+            "type": "number"
+          },
+          "repo": {
+            "description": "The registered repo the values come from (`<name>` or `public.<name>`; one you may read)",
+            "pattern": "^(public\\.)?[a-z][a-z0-9_]{0,59}$",
+            "title": "Repo",
+            "type": "string"
+          },
+          "segment_steps": {
+            "default": 365,
+            "description": "Steps (along the repo's append axis) a segment computes, rounded up to whole chunks; a run of several segments spreads them across pods",
+            "exclusiveMinimum": 0.0,
+            "maximum": 100000.0,
+            "title": "Segment Steps",
+            "type": "integer"
+          },
+          "start": {
+            "description": "The window's first step (a forecast's reference_time, else value_time); without a zone, UTC",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The unit of the variable's values; default: its units attribute",
+            "title": "Unit"
+          },
+          "variable": {
+            "description": "The repo variable averaged",
+            "maxLength": 200,
+            "title": "Variable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo",
+          "variable",
+          "dataset",
+          "start",
+          "end"
+        ],
+        "title": "MeanArealRunCreate",
+        "type": "object"
+      },
       "MemberAdd": {
         "additionalProperties": false,
         "properties": {
@@ -4902,6 +5033,500 @@
         "title": "Reduce",
         "type": "object"
       },
+      "RepoCreate": {
+        "additionalProperties": false,
+        "description": "Register a repo its ingest built (or will build): where it is and what it holds.",
+        "properties": {
+          "append_dim": {
+            "description": "The axis steps are written on",
+            "maxLength": 64,
+            "title": "Append Dim",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "first_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first written step; without a zone, UTC",
+            "title": "First Step"
+          },
+          "grid_name": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,59}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The grid's name",
+            "title": "Grid Name"
+          },
+          "last_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last, as first",
+            "title": "Last Step"
+          },
+          "location": {
+            "description": "The repo's storage, e.g. s3://bucket/icechunk/<name>",
+            "maxLength": 1024,
+            "pattern": "^s3://[a-z0-9][a-z0-9.\\-]{1,62}/\\S*$",
+            "title": "Location",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[a-z][a-z0-9_]{0,59}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "time_step": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step, as an ISO 8601 duration (e.g. P0DT1H0M0S)",
+            "title": "Time Step"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/RepoVariable"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Variables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "append_dim",
+          "variables",
+          "name",
+          "location"
+        ],
+        "title": "RepoCreate",
+        "type": "object"
+      },
+      "RepoOut": {
+        "properties": {
+          "append_dim": {
+            "title": "Append Dim",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "first_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Step"
+          },
+          "grid_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid Name"
+          },
+          "last_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Step"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "time_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Step"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/RepoVariable"
+            },
+            "title": "Variables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "location",
+          "description",
+          "grid_name",
+          "append_dim",
+          "time_step",
+          "variables",
+          "first_step",
+          "last_step",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "RepoOut",
+        "type": "object"
+      },
+      "RepoState": {
+        "additionalProperties": false,
+        "description": "What a repo holds, as teehr-icechunk's ``repo_info`` reads it.",
+        "properties": {
+          "append_dim": {
+            "description": "The axis steps are written on",
+            "maxLength": 64,
+            "title": "Append Dim",
+            "type": "string"
+          },
+          "first_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first written step; without a zone, UTC",
+            "title": "First Step"
+          },
+          "grid_name": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,59}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The grid's name",
+            "title": "Grid Name"
+          },
+          "last_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last, as first",
+            "title": "Last Step"
+          },
+          "time_step": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step, as an ISO 8601 duration (e.g. P0DT1H0M0S)",
+            "title": "Time Step"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/RepoVariable"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Variables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "append_dim",
+          "variables"
+        ],
+        "title": "RepoState",
+        "type": "object"
+      },
+      "RepoVariable": {
+        "additionalProperties": false,
+        "description": "A variable along the repo's append axis.",
+        "properties": {
+          "dims": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Dims",
+            "type": "array"
+          },
+          "long_name": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Name"
+          },
+          "name": {
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
+          }
+        },
+        "required": [
+          "name",
+          "dims"
+        ],
+        "title": "RepoVariable",
+        "type": "object"
+      },
+      "RepoWriteIn": {
+        "additionalProperties": false,
+        "description": "A commit an ingest made to the repo, and what the repo holds after it.",
+        "properties": {
+          "first_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first step of the window written; without a zone, UTC",
+            "title": "First Step"
+          },
+          "last_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its last, as first",
+            "title": "Last Step"
+          },
+          "mode": {
+            "enum": [
+              "append",
+              "upsert",
+              "overwrite"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "snapshot_id": {
+            "description": "The snapshot the commit made",
+            "maxLength": 64,
+            "title": "Snapshot Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RepoState",
+            "description": "The repo after the commit"
+          }
+        },
+        "required": [
+          "mode",
+          "snapshot_id",
+          "state"
+        ],
+        "title": "RepoWriteIn",
+        "type": "object"
+      },
+      "RepoWriteOut": {
+        "properties": {
+          "first_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Step"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_step": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Step"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          },
+          "written_at": {
+            "format": "date-time",
+            "title": "Written At",
+            "type": "string"
+          },
+          "written_by": {
+            "title": "Written By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "snapshot_id",
+          "first_step",
+          "last_step",
+          "notes",
+          "written_by",
+          "written_at"
+        ],
+        "title": "RepoWriteOut",
+        "type": "object"
+      },
       "Role": {
         "enum": [
           "read",
@@ -4954,7 +5579,7 @@
                 "type": "null"
               }
             ],
-            "description": "The evaluation's slug",
+            "description": "An evaluation run's evaluation (slug)",
             "title": "Evaluation"
           },
           "finished_at": {
@@ -4974,6 +5599,11 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "description": "evaluation | weights | mean_areal",
+            "title": "Kind",
+            "type": "string"
+          },
           "result": {
             "anyOf": [
               {
@@ -4984,7 +5614,7 @@
                 "type": "null"
               }
             ],
-            "description": "When it succeeded: rows, each input's snapshot, engine version",
+            "description": "When it succeeded: an evaluation run's rows, each input's snapshot and engine version; a gridded run's dataset written, its rows and snapshots",
             "title": "Result"
           },
           "results_dataset": {
@@ -4996,7 +5626,7 @@
                 "type": "null"
               }
             ],
-            "description": "The table its results are in: results_<slug>_v<version>, which keeps every run's rows (run_id says which); GET .../runs/{id}/results reads this run's",
+            "description": "An evaluation run's results table: results_<slug>_v<version>, which keeps every run's rows (run_id says which); GET .../runs/{id}/results reads this run's",
             "title": "Results Dataset"
           },
           "started_at": {
@@ -5016,6 +5646,19 @@
             "title": "Status",
             "type": "string"
           },
+          "task": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a weights or mean areal run was asked to do; none for an evaluation run (its evaluation and version say)",
+            "title": "Task"
+          },
           "version": {
             "anyOf": [
               {
@@ -5031,10 +5674,12 @@
         },
         "required": [
           "id",
+          "kind",
           "evaluation",
           "version",
           "status",
           "results_dataset",
+          "task",
           "result",
           "error",
           "created_by",
@@ -7063,6 +7708,90 @@
           "weights_method"
         ],
         "title": "WeightsOut",
+        "type": "object"
+      },
+      "WeightsRunCreate": {
+        "additionalProperties": false,
+        "description": "Build a layer's coverage weights on an Icechunk repo's grid: one row per polygon\nand grid cell it covers, into the layer's `weights` dataset on that grid.",
+        "properties": {
+          "dataset": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,59}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A name for the weights dataset if the layer has none on this grid yet; default: `<grid_name>_<layer>_weights`",
+            "title": "Dataset"
+          },
+          "grid_name": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_]{0,59}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The grid's name; default: the repo's own (refused if they differ)",
+            "title": "Grid Name"
+          },
+          "kind": {
+            "const": "weights",
+            "title": "Kind",
+            "type": "string"
+          },
+          "layer": {
+            "description": "The layer whose polygons are weighted (`<name>` or `public.<name>`)",
+            "pattern": "^(public\\.)?[a-z][a-z0-9_]{0,59}$",
+            "title": "Layer",
+            "type": "string"
+          },
+          "min_coverage": {
+            "default": 0.9,
+            "description": "Polygons with less of their area inside the grid are left out",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Min Coverage",
+            "type": "number"
+          },
+          "repo": {
+            "description": "The registered repo whose grid the weights index (`<name>` or `public.<name>`; one you may read)",
+            "pattern": "^(public\\.)?[a-z][a-z0-9_]{0,59}$",
+            "title": "Repo",
+            "type": "string"
+          },
+          "variable": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The repo variable whose grid is used; default: its first",
+            "title": "Variable"
+          },
+          "weights_method": {
+            "const": "exactextract_coverage",
+            "default": "exactextract_coverage",
+            "description": "How the weights are computed",
+            "title": "Weights Method",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo",
+          "layer"
+        ],
+        "title": "WeightsRunCreate",
         "type": "object"
       },
       "WithinField": {
@@ -12568,9 +13297,559 @@
         ]
       }
     },
+    "/v1/projects/{name}/repos": {
+      "get": {
+        "description": "The project's repos, by name. Needs the read role.",
+        "operationId": "list_repos",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepoOut"
+                  },
+                  "title": "Response List Repos",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Repos",
+        "tags": [
+          "repos"
+        ]
+      },
+      "post": {
+        "description": "Register an Icechunk repo: a pointer to it and what it holds. The repo isn't\ncreated or read here; its ingest reads what it holds (teehr-icechunk's\n``repo_info``) and keeps the entry current with its write reports.",
+        "operationId": "register_repo",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Signed in, but without the project role this needs"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflicts with the project's current state"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Register Repo",
+        "tags": [
+          "repos"
+        ]
+      }
+    },
+    "/v1/projects/{name}/repos/{repo}": {
+      "delete": {
+        "description": "Delete the entry and its write reports; the repo itself is left alone.",
+        "operationId": "delete_repo",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repo name",
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "Repo name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Signed in, but without the project role this needs"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete Repo",
+        "tags": [
+          "repos"
+        ]
+      },
+      "get": {
+        "operationId": "get_repo",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repo name",
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "Repo name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Repo",
+        "tags": [
+          "repos"
+        ]
+      }
+    },
+    "/v1/projects/{name}/repos/{repo}/writes": {
+      "get": {
+        "description": "The commits reported to the repo, newest first.",
+        "operationId": "list_repo_writes",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repo name",
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "Repo name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Repo",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepoWriteOut"
+                  },
+                  "title": "Response List Repo Writes",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Repo Writes",
+        "tags": [
+          "repos"
+        ]
+      },
+      "post": {
+        "description": "Report a commit an ingest made to the repo, with what the repo holds after it,\nwhich the entry takes. Reporting the same snapshot again returns the recorded\nwrite (200) and changes nothing. A report whose last step is before the entry's (a\nretry landing after a later commit's report) is recorded but leaves the entry, unless\nthe commit overwrote the repo.\n\nFor producers (service accounts, ADR-0020) and platform admins.",
+        "operationId": "report_repo_write",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repo name",
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "description": "Repo name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoWriteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoWriteOut"
+                }
+              }
+            },
+            "description": "Already reported: the write as recorded"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoWriteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Signed in, but without the project role this needs"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Report Repo Write",
+        "tags": [
+          "repos"
+        ]
+      }
+    },
     "/v1/projects/{name}/runs": {
       "get": {
-        "description": "The project's runs of every evaluation, newest first. Needs the read role.",
+        "description": "The project's runs, newest first: those of the kinds listed by default\n(evaluation runs), unless ``kind`` asks for others. Needs the read role.",
         "operationId": "list_project_runs",
         "parameters": [
           {
@@ -12583,6 +13862,27 @@
               "pattern": "^[a-z][a-z0-9_]{0,59}$",
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "Only runs of these kinds (repeatable), e.g. evaluation, weights, mean_areal; by default, evaluation runs",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only runs of these kinds (repeatable), e.g. evaluation, weights, mean_areal; by default, evaluation runs",
+              "title": "Kind"
             }
           },
           {
@@ -12695,6 +13995,140 @@
         "tags": [
           "runs"
         ]
+      },
+      "post": {
+        "description": "Start a run (write role) of a kind that starts here; its body's ``kind``\nsays which. 202 with the run, followed with `GET \u2026/runs/{id}`. Other kinds\nstart elsewhere (an evaluation's runs at `POST \u2026/evaluations/{slug}/runs`).",
+        "operationId": "start_project_run",
+        "parameters": [
+          {
+            "description": "Project name",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "Project name",
+              "pattern": "^[a-z][a-z0-9_]{0,59}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "mean_areal": "#/components/schemas/MeanArealRunCreate",
+                    "weights": "#/components/schemas/WeightsRunCreate"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WeightsRunCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MeanArealRunCreate"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Signed in, but without the project role this needs"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "No such project (or the caller isn't a member), member or user"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorOut"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Too many jobs running in the project; retry when one finishes"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "A Keycloak or Polaris call failed"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Provisioning or user lookup isn't configured, or Keycloak is down"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Start Project Run",
+        "tags": [
+          "runs"
+        ]
       }
     },
     "/v1/projects/{name}/runs/plan": {
@@ -12785,7 +14219,7 @@
     },
     "/v1/projects/{name}/runs/{run_id}": {
       "get": {
-        "description": "A run's status and, once it has succeeded, where its results are. Needs the\nread role.",
+        "description": "A run's status and, once it has succeeded, what it wrote. Needs the read\nrole.",
         "operationId": "get_run",
         "parameters": [
           {
@@ -12866,7 +14300,7 @@
     },
     "/v1/projects/{name}/runs/{run_id}/cancel": {
       "post": {
-        "description": "Stop a run that's queued or running. Its tables keep what an earlier run\nwrote (a run replaces them only as it finishes). Needs the write role.",
+        "description": "Stop a run that's queued or running. Its tables keep what an earlier run\nwrote (a run writes only as it finishes). Needs the write role.",
         "operationId": "cancel_run",
         "parameters": [
           {
@@ -12987,7 +14421,7 @@
     },
     "/v1/projects/{name}/runs/{run_id}/logs": {
       "get": {
-        "description": "A run's log: its plan, each shard (from every pod), its writes and outcome,\noldest first. Poll with ``after`` (the last line's ``id``) to follow it until\n``ended``. Needs the read role.",
+        "description": "A run's log: its plan, each shard or segment (from every pod), its writes and\noutcome, oldest first. Poll with ``after`` (the last line's ``id``) to follow it\nuntil ``ended``. Needs the read role.",
         "operationId": "read_run_logs",
         "parameters": [
           {

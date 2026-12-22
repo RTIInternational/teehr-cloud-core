@@ -84,6 +84,7 @@ so they have one source.
 | `irsa.controlPlaneRoleArn` | The control plane's service account has no IAM role, so uploads can't be staged. Terraform output `control_plane_role_arn`. |
 | `controlPlane.stagingBucket` | Uploads are disabled. Terraform output `upload_staging_bucket`. |
 | `controlPlane.tilesBucket` | Layers get no vector tiles (`PUT …/tiles` answers 503). Terraform output `layer_tiles_bucket`. |
+| `controlPlane.modules` | Every module is served (evaluation, gridded, uploads; ADR-0028). A comma-separated list (e.g. `evaluation,uploads`) serves only those; the platform is always on. |
 | `controlPlane.projectCreatorRoles` | Any signed-in user may create a project. A dark launch sets `control-plane-admin`. |
 | `enableLocalDevFrontendClient` | Defaults to `false` in project environment variables. When set to `true`, enables the Keycloak client `teehr-frontend-local-dev` for localhost browser-based frontend development. Keep disabled unless local standalone frontend access is explicitly required for that environment. |
 

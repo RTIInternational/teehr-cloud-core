@@ -26,8 +26,8 @@ from src.routes.projects import (
     IdentityDep,
     SessionDep,
     SettingsDep,
-    _authorize,
-    _errors,
+    authorize,
+    error_responses,
 )
 from src.schemas import (
     PROJECT_NAME_PATTERN,
@@ -68,7 +68,7 @@ def _scope(
                 detail="Only platform admins add public rows; name a project",
             )
         return None
-    found, _ = _authorize(session, project, identity, settings, min_role)
+    found, _ = authorize(session, project, identity, settings, min_role)
     return found
 
 
@@ -107,10 +107,10 @@ def _add(session: Session, row, project: Project | None, name: str, out):
     return out.model_validate({**_fields(row), "project": project and project.name})
 
 
-ADD_ERRORS = _errors(401, 403, 404, 409)
+ADD_ERRORS = error_responses(401, 403, 404, 409)
 
 
-@router.get("/units", operation_id="list_units", responses=_errors(401, 404))
+@router.get("/units", operation_id="list_units", responses=error_responses(401, 404))
 def list_units(
     session: SessionDep,
     identity: IdentityDep,
@@ -155,7 +155,9 @@ def add_unit(
     return _add(session, row, scope, body.symbol, UnitOut)
 
 
-@router.get("/periods", operation_id="list_periods", responses=_errors(401, 404))
+@router.get(
+    "/periods", operation_id="list_periods", responses=error_responses(401, 404)
+)
 def list_periods(
     session: SessionDep,
     identity: IdentityDep,
@@ -191,7 +193,7 @@ def add_period(
 UNAVAILABLE: dict[str, str] = {}
 
 
-@router.get("/metrics", operation_id="list_metrics", responses=_errors(401))
+@router.get("/metrics", operation_id="list_metrics", responses=error_responses(401))
 def list_metrics(identity: IdentityDep) -> list[MetricOut]:
     """Every metric a spec can name, from teehr-core's registry: aliases, definition,
     parameters, result unit, whether it merges from state, and whether TEEHR can run
@@ -204,7 +206,9 @@ def list_metrics(identity: IdentityDep) -> list[MetricOut]:
     ]
 
 
-@router.get("/variables", operation_id="list_variables", responses=_errors(401, 404))
+@router.get(
+    "/variables", operation_id="list_variables", responses=error_responses(401, 404)
+)
 def list_variables(
     session: SessionDep,
     identity: IdentityDep,

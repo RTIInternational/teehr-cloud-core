@@ -21,7 +21,7 @@ import pyarrow.compute as pc
 import pyogrio
 import shapely
 
-from src.jobs import run as runs
+from src.jobs import reads
 from src.jobs.grant import GrantClient, LoadFailed
 from src.jobs.reads import Read
 
@@ -87,7 +87,7 @@ def build_archive(
     """Build ``layer``'s tiles and upload them; returns the snapshot they're of,
     their features and size."""
     started = time.perf_counter()
-    wh = runs.open_warehouse(client, task)
+    wh = reads.open_warehouse(client, task)
     try:
         table = wh.read(Read(layer["project"], layer["name"], layer["columns"]))
         snapshot = wh.snapshots.get(f"{layer['project']}.{layer['name']}")

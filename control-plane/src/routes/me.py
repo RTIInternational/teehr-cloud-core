@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from src.models import Membership, PersonalToken, Project, Role, User
-from src.routes.projects import IdentityDep, SessionDep, SettingsDep, _errors
+from src.routes.projects import IdentityDep, SessionDep, SettingsDep, error_responses
 from src.unit_systems import UNIT_SYSTEMS, UnitSystem
 
 router = APIRouter(prefix="/v1", tags=["me"])
@@ -62,7 +62,7 @@ class MeOut(BaseModel):
     )
 
 
-@router.get("/me", operation_id="get_me", responses=_errors(401, 503))
+@router.get("/me", operation_id="get_me", responses=error_responses(401, 503))
 def get_me(session: SessionDep, identity: IdentityDep, settings: SettingsDep) -> MeOut:
     """The caller: their platform roles, project memberships and, when they signed
     in with a personal token, that token's limits."""
@@ -124,7 +124,9 @@ def _preferences_out(stored: dict | None) -> PreferencesOut:
 
 
 @router.get(
-    "/me/preferences", operation_id="get_my_preferences", responses=_errors(401, 503)
+    "/me/preferences",
+    operation_id="get_my_preferences",
+    responses=error_responses(401, 503),
 )
 def get_my_preferences(session: SessionDep, identity: IdentityDep) -> PreferencesOut:
     """The caller's settings, with defaults for any they haven't chosen."""
@@ -133,7 +135,9 @@ def get_my_preferences(session: SessionDep, identity: IdentityDep) -> Preference
 
 
 @router.put(
-    "/me/preferences", operation_id="set_my_preferences", responses=_errors(401, 503)
+    "/me/preferences",
+    operation_id="set_my_preferences",
+    responses=error_responses(401, 503),
 )
 def set_my_preferences(
     body: Preferences, session: SessionDep, identity: IdentityDep

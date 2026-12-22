@@ -15,7 +15,7 @@ from pyiceberg.expressions.visitors import bind
 from pyiceberg.io.pyarrow import expression_to_pyarrow
 
 from src.config import get_settings
-from src.jobs.load import GrantClient
+from src.jobs.grant import GrantClient
 from src.jobs.run import run_evaluation
 from src.main import app
 from src.models import Run
@@ -258,7 +258,7 @@ def lake(client, datasets, jobs, staging, monkeypatch):  # noqa: F811
     monkeypatch.setattr(GrantClient, "get",
                         lambda self, url: staging.objects[key(url)])  # fmt: skip
     monkeypatch.setattr(
-        "src.jobs.run.open_warehouse", lambda client, task: FakeWarehouse(store)
+        "src.jobs.reads.open_warehouse", lambda client, task: FakeWarehouse(store)
     )
     # The job writes its tables itself (ADR-0016), to the same fake tables.
     monkeypatch.setattr(
@@ -309,7 +309,7 @@ def test_a_run_reads_runs_and_writes_its_results(client, lake, jobs, tables):  #
     run = resp.json()
     assert (run["status"], run["evaluation"], run["version"]) == ("queued", "e", 1)
     assert run["results_dataset"] == "results_e_v1"
-    assert kube.created[-1]["metadata"]["generateName"].startswith("run-")
+    assert kube.created[-1]["metadata"]["generateName"].startswith("evaluation-")
 
     result = run_job(client, kube)
 
@@ -1707,7 +1707,7 @@ def test_results_that_cant_be_converted_are_named(
     tables,
     monkeypatch,  # noqa: F811
 ):
-    from src.routes import runs as run_routes
+    from src.routes import evaluation_runs
 
     kube, _ = jobs
     body = spec()
@@ -1718,7 +1718,7 @@ def test_results_that_cant_be_converted_are_named(
     lake.put("results_e_v1", tables.written[("flood", "results_e_v1")][-1])
     url = f"/v1/projects/flood/runs/{run.json()['id']}/results"
     # As across an offset (e.g. Fahrenheit to Celsius): a ratio can't be converted.
-    monkeypatch.setattr(run_routes, "result_factors",
+    monkeypatch.setattr(evaluation_runs, "result_factors",
                         lambda spec, conv: {"count": (1.0, 0.0), "relative_median": None})  # fmt: skip
     resp = client.get(url, params={"unit": "L/s"}, headers=ALICE)
     assert resp.status_code == 422 and resp.json()["code"] == "unit_not_convertible"

@@ -93,7 +93,7 @@ _ERROR_TEXT = {
 }
 
 
-def _errors(*codes: int) -> dict:
+def error_responses(*codes: int) -> dict:
     """OpenAPI ``responses`` entry documenting these error codes (and the 422 every
     route can return), all as problem details."""
     responses = {c: {"model": ErrorOut, "description": _ERROR_TEXT[c]} for c in codes}
@@ -133,7 +133,7 @@ def _is_viewer(identity: Identity, settings: Settings) -> bool:
     return identity.has_any_role(settings.viewer_roles)
 
 
-def _authorize(
+def authorize(
     session: Session,
     name: str,
     identity: Identity,
@@ -186,7 +186,7 @@ def _admin_count(session: Session, project: Project) -> int:
     "",
     status_code=status.HTTP_201_CREATED,
     operation_id="create_project",
-    responses=_errors(401, 403, 409, 503),
+    responses=error_responses(401, 403, 409, 503),
 )
 def create_project(
     body: ProjectCreate,
@@ -236,7 +236,7 @@ def create_project(
 @router.post(
     "/{name}/provision",
     operation_id="provision_project",
-    responses=_errors(401, 403, 404, 409, 503),
+    responses=error_responses(401, 403, 404, 409, 503),
 )
 def reprovision_project(
     name: ProjectName,
@@ -250,7 +250,7 @@ def reprovision_project(
 
     Also re-applies every member's data access.
     """
-    project, my_role = _authorize(session, name, identity, settings, Role.ADMIN)
+    project, my_role = authorize(session, name, identity, settings, Role.ADMIN)
     if polaris is None:
         raise _unavailable("Provisioning is not configured")
     provision_project(session, project, polaris, keycloak, settings=settings)
@@ -258,7 +258,7 @@ def reprovision_project(
     return _project_out(project, my_role)
 
 
-@router.get("", operation_id="list_projects", responses=_errors(401, 503))
+@router.get("", operation_id="list_projects", responses=error_responses(401, 503))
 def list_projects(
     session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ) -> list[ProjectOut]:
@@ -283,18 +283,22 @@ def list_projects(
     ]
 
 
-@router.get("/{name}", operation_id="get_project", responses=_errors(401, 404, 503))
+@router.get(
+    "/{name}", operation_id="get_project", responses=error_responses(401, 404, 503)
+)
 def get_project(
     name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ) -> ProjectOut:
-    project, my_role = _authorize(
+    project, my_role = authorize(
         session, name, identity, settings, Role.READ, metadata=True
     )
     return _project_out(project, my_role)
 
 
 @router.patch(
-    "/{name}", operation_id="update_project", responses=_errors(401, 403, 404, 503)
+    "/{name}",
+    operation_id="update_project",
+    responses=error_responses(401, 403, 404, 503),
 )
 def update_project(
     name: ProjectName,
@@ -303,7 +307,7 @@ def update_project(
     identity: IdentityDep,
     settings: SettingsDep,
 ) -> ProjectOut:
-    project, my_role = _authorize(session, name, identity, settings, Role.ADMIN)
+    project, my_role = authorize(session, name, identity, settings, Role.ADMIN)
     for field_name, value in body.model_dump(exclude_unset=True).items():
         setattr(project, field_name, value)
     session.commit()
@@ -315,7 +319,7 @@ def update_project(
     "/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
     operation_id="delete_project",
-    responses=_errors(401, 403, 404, 409, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 502, 503),
 )
 def delete_project(
     name: ProjectName,
@@ -327,7 +331,7 @@ def delete_project(
     staging: Annotated[Staging | None, Depends(get_staging)],
     tiles_store: Annotated[Staging | None, Depends(get_tiles)],
 ) -> Response:
-    project, _ = _authorize(session, name, identity, settings, Role.ADMIN)
+    project, _ = authorize(session, name, identity, settings, Role.ADMIN)
     if project.kind == ProjectKind.SYSTEM:
         raise _conflict("System projects cannot be deleted")
     loading = session.scalar(
@@ -376,12 +380,14 @@ def delete_project(
 
 
 @router.get(
-    "/{name}/members", operation_id="list_members", responses=_errors(401, 404, 503)
+    "/{name}/members",
+    operation_id="list_members",
+    responses=error_responses(401, 404, 503),
 )
 def list_members(
     name: ProjectName, session: SessionDep, identity: IdentityDep, settings: SettingsDep
 ) -> list[MemberOut]:
-    project, _ = _authorize(session, name, identity, settings, Role.READ, metadata=True)
+    project, _ = authorize(session, name, identity, settings, Role.READ, metadata=True)
     members = session.scalars(
         select(Membership)
         .where(Membership.project_id == project.id)
@@ -441,7 +447,7 @@ def _set_member(
     "/{name}/members",
     operation_id="add_member",
     responses={
-        **_errors(401, 403, 404, 409, 502, 503),
+        **error_responses(401, 403, 404, 409, 502, 503),
         201: {"model": MemberOut, "description": "Member added"},
     },
 )
@@ -456,7 +462,7 @@ def add_member_by_username(
     keycloak: KeycloakDep,
 ) -> MemberOut:
     """Add a member (or change their role) by Keycloak username."""
-    project, _ = _authorize(session, name, identity, settings, Role.ADMIN)
+    project, _ = authorize(session, name, identity, settings, Role.ADMIN)
     if keycloak is None:
         raise _unavailable("Looking up users is not configured")
     try:
@@ -487,7 +493,7 @@ def add_member_by_username(
     "/{name}/members/{subject}",
     operation_id="set_member",
     responses={
-        **_errors(401, 403, 404, 409, 502, 503),
+        **error_responses(401, 403, 404, 409, 502, 503),
         201: {"model": MemberOut, "description": "Member added"},
     },
 )
@@ -503,7 +509,7 @@ def put_member(
     keycloak: KeycloakDep,
 ) -> MemberOut:
     """Add a member, or change a member's role, by Keycloak user id (``sub``)."""
-    project, _ = _authorize(session, name, identity, settings, Role.ADMIN)
+    project, _ = authorize(session, name, identity, settings, Role.ADMIN)
     username = body.username
     if keycloak is not None:
         # Only real users can become members - access can't be granted otherwise.
@@ -537,7 +543,7 @@ def put_member(
     "/{name}/members/{subject}",
     status_code=status.HTTP_204_NO_CONTENT,
     operation_id="remove_member",
-    responses=_errors(401, 403, 404, 409, 502, 503),
+    responses=error_responses(401, 403, 404, 409, 502, 503),
 )
 def remove_member(
     name: ProjectName,
@@ -551,7 +557,7 @@ def remove_member(
     """Remove a member, and their data access. Admins may remove anyone; any member
     may leave."""
     leaving = subject == identity.subject
-    project, _ = _authorize(
+    project, _ = authorize(
         session, name, identity, settings, Role.READ if leaving else Role.ADMIN
     )
     member = _membership(session, project, subject)

@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import ASGIApp, Receive, Scope, Send
 from teehr_core.spec import json_schema as spec_json_schema
 
-from src import errors
+from src import errors, modules
 from src.config import Settings, get_settings
 from src.dashboard_spec import dashboard_schema
 from src.db import get_engine
@@ -29,19 +29,8 @@ from src.provisioning import (
     reconcile_access,
     reconcile_on_start,
 )
-from src.routes import (
-    dashboards,
-    datasets,
-    domains,
-    evaluations,
-    job_grants,
-    me,
-    projects,
-    runs,
-    tiles,
-    tokens,
-    uploads,
-)
+from src.registry import MODULES, RUN_KINDS
+from src.routes import runs
 from src.routes.dashboards import DASHBOARD_SCHEMA
 from src.schemas import SPEC_SCHEMA
 
@@ -101,17 +90,11 @@ app = FastAPI(
     swagger_ui_init_oauth=_swagger_oauth(get_settings()),
     lifespan=lifespan,
 )
-app.include_router(projects.router)
-app.include_router(datasets.router)
-app.include_router(tiles.router)
-app.include_router(domains.router)
-app.include_router(uploads.router)
-app.include_router(job_grants.router)
-app.include_router(runs.router)
-app.include_router(evaluations.router)
-app.include_router(dashboards.router)
-app.include_router(tokens.router)
-app.include_router(me.router)
+registered = modules.register(get_settings().modules)
+runs.add_start_route(RUN_KINDS.values())  # before the platform's routes are served
+for module in registered:
+    for router in module.routers:
+        app.include_router(router)
 errors.install(app)
 
 
@@ -252,8 +235,8 @@ def _openapi() -> dict[str, Any]:
             routes=app.routes,
         )
         schema = errors.document(schema)
-        schema = add_spec_schema(schema)
-        schema = add_dashboard_schema(schema)
+        if "evaluation" in MODULES:  # its specs and dashboards
+            schema = add_dashboard_schema(add_spec_schema(schema))
         app.openapi_schema = add_keycloak_login(schema, get_settings())
     return app.openapi_schema
 

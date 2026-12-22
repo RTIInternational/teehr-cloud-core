@@ -6,7 +6,7 @@ import time
 
 import httpx
 
-from src.jobs.grant import GrantClient, LoadFailed, _problem
+from src.jobs.grant import GrantClient, LoadFailed, response_problem
 from src.jobs.reads import CatalogAccess
 from src.tables import (
     PolarisTables,
@@ -76,5 +76,5 @@ def report(
         client._grant("POST", "writes", json=body)
     except httpx.HTTPStatusError as exc:
         raise LoadFailed(
-            [f"recording the write to {name}: {_problem(exc.response)}"]
+            [f"recording the write to {name}: {response_problem(exc.response)}"]
         ) from None

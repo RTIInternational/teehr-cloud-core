@@ -11,6 +11,7 @@ by byte range.
 
 import re
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import (
@@ -23,40 +24,41 @@ from fastapi import (
     Response,
     status,
 )
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.access import project_roles
 from src.dataset_types import LAYER
 from src.delegation import (
     Delegation,
-    DelegationError,
     Sealer,
     get_delegation,
     get_sealer,
 )
 from src.errors import APIError
-from src.jobs import JobRefused, reconcile, start_job
-from src.kube import Kube, KubeError, get_kube
+from src.jobs import reconcile
+from src.kube import Kube, get_kube
 from src.models import Dataset, Job, JobStatus, LayerTiles, Project, Role
+from src.registry import GrantContext, JobKind, JobRecord, Outcome
 from src.routes.datasets import (
     DatasetName,
     TablesDep,
-    _authorize_dataset_op,
     _catalog_errors,
     _dataset,
-    _require_tables,
+    authorize_dataset_op,
+    require_tables,
 )
+from src.routes.jobs import commit_with_job, require_token_role, start_caller_job
 from src.routes.projects import (
     IdentityDep,
     ProjectName,
     SessionDep,
     SettingsDep,
-    _authorize,
-    _errors,
+    authorize,
+    error_responses,
 )
 from src.schemas import TilesBuildOut
 from src.staging import StagedMissing, Staging, get_tiles
-from src.tiles import _builds, latest_built, object_key
+from src.tiles import _builds, finish_build, latest_built, object_key
 
 router = APIRouter(prefix="/v1/projects/{name}/datasets", tags=["datasets"])
 
@@ -106,7 +108,7 @@ def _snapshot(tables, identity, project, my_role, record) -> int | None:
     operation_id="build_layer_tiles",
     response_model=TilesBuildOut,
     responses={
-        **_errors(401, 403, 404, 409, 429, 502, 503),
+        **error_responses(401, 403, 404, 409, 429, 502, 503),
         202: {"description": "A build started, or one is going"},
     },
 )
@@ -130,28 +132,16 @@ def build_layer_tiles(
     build, polled with `GET …/tiles`. When they're already of the table's current
     snapshot, nothing starts (200) unless `force` (after a change to how tiles are
     built); when a build is going, that one is returned (202)."""
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.WRITE
     )
-    if (
-        my_role is not None
-        and not identity.has_any_role(settings.admin_roles)
-        and project_roles(project.name)[my_role] not in identity.roles
-    ):
-        # The job acts with this token's roles (token exchange can't add any).
-        raise APIError(
-            status.HTTP_403_FORBIDDEN,
-            f"Your access token doesn't carry your {my_role.value} role in "
-            f"'{project.name}', so the build would go without it. Get a new token "
-            "and retry.",
-            code="token_refresh_required",
-        )
+    require_token_role(project, my_role, identity, settings, "build")
     if store is None or kube is None or delegation is None or sealer is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Tiles aren't configured"
         )
     record = _layer(session, project, dataset)
-    snapshot = _snapshot(_require_tables(tables), identity, project, my_role, record)
+    snapshot = _snapshot(require_tables(tables), identity, project, my_role, record)
     going = _builds(session, record, ACTIVE).first()
     if going is not None:
         _sync(session, kube, going)
@@ -170,27 +160,9 @@ def build_layer_tiles(
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail=f"'{record.name}' has no rows to tile yet"
         )
-    try:
-        job = start_job(
-            session, settings, kube, delegation, sealer,
-            kind="tiles", project=project,
-            caller=identity.subject, caller_token=identity.token,
-            caller_session=identity.session_id,
-        )  # fmt: skip
-    except JobRefused as exc:
-        session.rollback()
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
-    except DelegationError as exc:
-        session.rollback()
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY,
-            detail="Couldn't get a token for the job to act as you; sign in again and retry",
-        ) from exc
-    except KubeError as exc:
-        session.rollback()
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, detail="Couldn't start the build's job"
-        ) from exc
+    job = start_caller_job(
+        session, settings, kube, delegation, sealer, identity, project, "tiles", "build"
+    )
     build_id = uuid.uuid4()
     build = LayerTiles(
         id=build_id,
@@ -201,7 +173,7 @@ def build_layer_tiles(
         created_by=identity.subject,
     )
     session.add(build)
-    session.commit()
+    commit_with_job(session, kube, job)
     session.refresh(build)
     response.status_code = status.HTTP_202_ACCEPTED
     return _out(build, snapshot)
@@ -211,7 +183,7 @@ def build_layer_tiles(
     "/{dataset}/tiles",
     operation_id="get_layer_tiles",
     response_model=TilesBuildOut,
-    responses=_errors(401, 403, 404, 503),
+    responses=error_responses(401, 403, 404, 503),
 )
 def get_layer_tiles(
     name: ProjectName,
@@ -224,7 +196,7 @@ def get_layer_tiles(
 ) -> TilesBuildOut:
     """The layer's latest tiles build: going, failed (with why), or done, and whether
     it's of the table's current snapshot. 404 if none was ever started."""
-    project, my_role = _authorize_dataset_op(
+    project, my_role = authorize_dataset_op(
         session, name, identity, settings, Role.READ
     )
     record = _layer(session, project, dataset)
@@ -233,7 +205,7 @@ def get_layer_tiles(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No tiles build yet")
     if build.status in ACTIVE:
         _sync(session, kube, build)
-    snapshot = _snapshot(_require_tables(tables), identity, project, my_role, record)
+    snapshot = _snapshot(require_tables(tables), identity, project, my_role, record)
     return _out(build, snapshot)
 
 
@@ -264,7 +236,7 @@ def _range(header: str | None, size: int) -> tuple[int, int] | None:
     operation_id="read_layer_tiles",
     response_class=Response,
     responses={
-        **_errors(401, 403, 404, 503),
+        **error_responses(401, 403, 404, 503),
         416: {"description": "The Range is outside the archive"},
         200: {"content": {PMTILES: {}}, "description": "The whole archive"},
         206: {"content": {PMTILES: {}}, "description": "The bytes the Range asks for"},
@@ -283,7 +255,7 @@ def read_layer_tiles(
     """The layer's vector tiles, a PMTiles archive, to anyone who can read the layer:
     whole, or the bytes a `Range` asks for (maps read it so, with MapLibre and the
     `pmtiles` library). The ETag is the build; 404 until tiles are built."""
-    project, _ = _authorize(session, name, identity, settings, Role.READ)
+    project, _ = authorize(session, name, identity, settings, Role.READ)
     if store is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="Tiles aren't configured"
@@ -317,3 +289,43 @@ def read_layer_tiles(
         body, status_code=status.HTTP_206_PARTIAL_CONTENT, media_type=PMTILES,
         headers=headers,
     )  # fmt: skip
+
+
+class TilesBuilds(JobRecord):
+    """A tiles job keeps its build current."""
+
+    def find(self, session: Session, job: Job) -> LayerTiles | None:
+        return session.scalar(select(LayerTiles).where(LayerTiles.job_id == job.id))
+
+    def task(self, ctx: GrantContext, job: Job, build: LayerTiles | None) -> dict:
+        if build is None:
+            return {}
+        layer = ctx.session.get(Dataset, build.dataset_id)
+        if ctx.tiles is None or layer is None:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No tiles bucket")
+        project = ctx.session.get(Project, job.project_id)
+        return {
+            "tiles": {
+                "id": str(build.id),
+                "layer": {"project": project.name, "name": layer.name,
+                          "columns": layer.columns or []},
+                # Long enough for a big layer's build.
+                "upload_url": ctx.tiles.internal_upload_url(build.object_key, 6 * 3600),
+            }
+        }  # fmt: skip
+
+    def started(self, build: LayerTiles | None, now: datetime) -> None:
+        if build is not None:
+            build.status = JobStatus.RUNNING.value
+
+    def finished(
+        self, ctx: GrantContext, job: Job, build: LayerTiles | None, outcome: Outcome
+    ) -> None:
+        if build is not None:
+            finish_build(
+                ctx.session, ctx.tiles, build, job.status.value, outcome.result,
+                outcome.error,
+            )  # fmt: skip
+
+
+JOB_KIND = JobKind("tiles", entry="src.jobs.tiles:build_tiles", record=TilesBuilds())

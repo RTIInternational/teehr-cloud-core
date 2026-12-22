@@ -11,7 +11,7 @@ from sqlalchemy import select
 from src.config import get_settings
 from src.jobs import drain as drain_job
 from src.jobs import end, grant_hash
-from src.jobs.load import GrantClient
+from src.jobs.grant import GrantClient
 from src.main import app
 from src.models import Dataset, DelegatedSession, Job, JobStatus
 from src.sessions import JOB

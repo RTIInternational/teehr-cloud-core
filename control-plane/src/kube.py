@@ -1,7 +1,8 @@
 """Kubernetes Jobs the control plane starts (ADR-0014; as VeriRace's runs/jobs.py).
 
 A job runs in its own pod, ``python -m src.jobs run <job id>``, from the control
-plane's image. The control plane creates it through the cluster's REST API with its
+plane's image, or the image its kind names (``src.registry``; e.g. the gridded
+image, the same plus teehr-icechunk), with the environment its kind adds. The control plane creates it through the cluster's REST API with its
 own service account, which may only manage Jobs (and read their pods) in its
 namespace (manifests/rbac.yaml). Job pods get no Kubernetes token, and no
 credentials but their job grant.
@@ -23,6 +24,7 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from src.config import Settings, get_settings
+from src.registry import job_kind
 
 _SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 
@@ -110,6 +112,8 @@ def job_manifest(
     a day for its log."""
     labels = {"app": "teehr-job", "teehr.io/job": job_id, "teehr.io/kind": kind}
     size = _size(settings, kind)
+    own = job_kind(kind)
+    image = own.image(settings) if own and own.image else None
     pod: dict[str, Any] = {
         "restartPolicy": "Never",
         "automountServiceAccountToken": False,
@@ -123,7 +127,7 @@ def job_manifest(
         "containers": [
             {
                 "name": "job",
-                "image": settings.job_image,
+                "image": image or settings.job_image,
                 "imagePullPolicy": "IfNotPresent",
                 "command": ["python", "-m", "src.jobs", "run", job_id],
                 "env": [
@@ -146,6 +150,7 @@ def job_manifest(
                         )
                         if value
                     ),
+                    *(own.env(settings) if own and own.env else ()),
                 ],
                 "resources": {
                     "requests": {
@@ -177,7 +182,7 @@ def job_manifest(
         "apiVersion": "batch/v1",
         "kind": "Job",
         "metadata": {
-            "generateName": f"{kind}-{job_id[:8]}-",
+            "generateName": f"{kind.replace('_', '-')}-{job_id[:8]}-",
             "namespace": settings.job_namespace,
             "labels": labels,
         },
