@@ -13,6 +13,10 @@ RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 RUN apt-get update && apt-get install -y --no-install-recommends tippecanoe \
     && rm -rf /var/lib/apt/lists/*
 
+# Prefer IPv6 for sources that offer it, so gridded jobs' GCS reads skip the NAT
+# gateway (see gai.conf).
+COPY gai.conf /etc/gai.conf
+
 # Dependencies first so code changes don't bust the install layer.
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir .

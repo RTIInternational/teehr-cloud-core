@@ -71,6 +71,8 @@
 - `control-plane/Dockerfile`, `garden.yaml`: the image is built a second time with `GRIDDED=1` (the `gridded` extra:
   teehr-icechunk), as `teehr-control-plane-icechunk`, which gridded jobs run from (`GRIDDED_JOB_IMAGE`).
 - `xpublish-api/manifests/configmap.yaml.tpl`: accepts tokens for `teehr-control-plane-jobs`.
+- `control-plane/gai.conf`, `Dockerfile`: the control-plane images prefer IPv6 like the other images, so gridded
+  jobs' reads of GCS-referenced repos (NWM 2.0–3.0) skip the NAT gateway on teehr-hub-use1.
 
 ### Why
 - One path for weights and mean areal for platform and user work: control-plane runs, with control-plane
