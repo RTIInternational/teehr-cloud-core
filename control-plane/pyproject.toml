@@ -38,7 +38,7 @@ dependencies = [
 # Gridded runs (weights): teehr-icechunk reads Icechunk repos and builds coverage
 # weights. Only the gridded job image has it (Dockerfile's GRIDDED, garden.yaml).
 gridded = [
-    "teehr-icechunk[mean-areal] @ https://github.com/RTIInternational/teehr-icechunk/archive/1e4d18c3eb4165b16b0e1ae01a0d197d8c181577.zip",
+    "teehr-icechunk[mean-areal] @ https://github.com/RTIInternational/teehr-icechunk/archive/8b80ffe1e4231fa7bd97e29413c2a823b8015063.zip",
 ]
 dev = [
     "ruff>=0.1.0",

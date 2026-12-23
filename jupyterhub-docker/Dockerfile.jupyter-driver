@@ -3,7 +3,7 @@ FROM pangeo/base-notebook:2025.07.31
 
 ARG TEEHR_VERSION
 # teehr-icechunk's reader, which icechunk_access uses; installed with teehr so pip resolves them together
-ARG TEEHR_ICECHUNK_VERSION=1e4d18c3eb4165b16b0e1ae01a0d197d8c181577
+ARG TEEHR_ICECHUNK_VERSION=8b80ffe1e4231fa7bd97e29413c2a823b8015063
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
