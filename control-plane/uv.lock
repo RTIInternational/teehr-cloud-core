@@ -2473,7 +2473,7 @@ requires-dist = [
     { name = "sqlalchemy", specifier = ">=2.0.25" },
     { name = "sqlglot", specifier = ">=26" },
     { name = "teehr-core", extras = ["engine", "iceberg"], url = "https://github.com/RTIInternational/teehr-core/archive/4cac4238b09e9344d59275e155d9ab34582ecb53.zip" },
-    { name = "teehr-icechunk", extras = ["mean-areal"], marker = "extra == 'gridded'", url = "https://github.com/RTIInternational/teehr-icechunk/archive/7af8bfbed91ef83348c0eeb4b900a7cc3a0ead67.zip" },
+    { name = "teehr-icechunk", extras = ["mean-areal"], marker = "extra == 'gridded'", url = "https://github.com/RTIInternational/teehr-icechunk/archive/f25869131fcd821ff243b0b37012ef9db3d65578.zip" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.27.0" },
 ]
 provides-extras = ["gridded", "dev"]
@@ -2519,7 +2519,7 @@ provides-extras = ["engine", "iceberg", "fetch", "geometry"]
 [[package]]
 name = "teehr-icechunk"
 version = "0.0.1"
-source = { url = "https://github.com/RTIInternational/teehr-icechunk/archive/7af8bfbed91ef83348c0eeb4b900a7cc3a0ead67.zip" }
+source = { url = "https://github.com/RTIInternational/teehr-icechunk/archive/f25869131fcd821ff243b0b37012ef9db3d65578.zip" }
 dependencies = [
     { name = "icechunk" },
     { name = "numpy" },
@@ -2528,7 +2528,7 @@ dependencies = [
     { name = "xarray" },
     { name = "zarr" },
 ]
-sdist = { hash = "sha256:a4716e45b2ec2c740ec045d5b8e0024aa390ffd88ec31192b4f51f736ac77c2b" }
+sdist = { hash = "sha256:833f5636e811a85811527fb97ab4dd239b487e463bfde27b695446935b86fb6f" }
 
 [package.optional-dependencies]
 mean-areal = [
