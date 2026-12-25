@@ -2,6 +2,7 @@
 runs a job does (``runs`` rows of every kind, :class:`RunRecord`)."""
 
 import contextlib
+import logging
 import uuid
 from collections.abc import Collection
 from datetime import datetime
@@ -25,6 +26,8 @@ from src.routes.datasets import TOKEN_REFRESH
 from src.schemas import LogsOut
 
 ACTIVE_STATUS = tuple(s.value for s in ACTIVE)
+
+log = logging.getLogger(__name__)
 
 
 def require_token_role(
@@ -75,9 +78,16 @@ def start_caller_job(
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
     except DelegationError as exc:
         session.rollback()
+        log.warning("no delegated token for %s's %s: %s", identity.subject, what, exc)
+        # A token tied to an offline session (e.g. a notebook's) can't be exchanged:
+        # a personal token starts jobs without an exchange (ADR-0018).
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
-            detail="Couldn't get a token for the job to act as you; sign in again and retry",
+            detail=(
+                "Couldn't get a token for the job to act as you. From a notebook or "
+                "script, sign in with a personal token (`teehr auth login`) and retry; "
+                "otherwise sign in again and retry"
+            ),
         ) from exc
     except KubeError as exc:
         session.rollback()
